@@ -89,7 +89,7 @@
 
                         <field name="venue"/>
 
-                        <field name="uber"/>
+                        <field name="uber" readonly="has_training"/>
 
                     </group>
 

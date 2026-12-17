@@ -88,6 +88,7 @@ class CrmLead(models.Model):
         string='Uber / Day',
         currency_field='currency_id',
         default=0.0,
+        copy=False,
     )
 
     # NIL ME ONLY.
@@ -337,6 +338,7 @@ class CrmLead(models.Model):
         'training_course_ids.no_of_student',
         'training_course_ids.payment_method',
         'training_course_ids.location',
+        'training_course_ids.lcp_uber_day_rate',
         'lcp_vat_rate',
         'lcp_clcs_per_seat',
         'lcp_rate_card_per_seat',
@@ -453,16 +455,7 @@ class CrmLead(models.Model):
             # Uber / Day x (Total Training Days + 2)
             # =====================================================
 
-            total_uber = (
-                0.0
-                if lead.lcp_is_online
-                else (
-                    (lead.lcp_uber_day_rate or 0.0)
-                    * (total_days + 2)
-                    if total_days > 0
-                    else 0.0
-                )
-            )
+            total_uber = lead._get_lcp_uber_amount()
 
             lead.lcp_total_days = total_days
             lead.lcp_total_seats = total_seats
@@ -526,26 +519,11 @@ class CrmLead(models.Model):
     def _get_lcp_uber_amount(self):
         self.ensure_one()
 
-        if len(self.training_course_ids) > 1:
-            # Mixed delivery modes calculate Uber only for onsite lines.
-            # The old lead-level days include online training as well.
-            return sum(
-                course.lcp_total_uber_estimate or 0.0
-                for course in self.training_course_ids
-                if course.location == 'On site'
-            )
-
-        total_days = self._lcp_training_days()
-
-        if self.lcp_is_online:
-            return 0.0
-
-        if total_days <= 0:
-            return 0.0
-
-        return (
-            (self.lcp_uber_day_rate or 0.0)
-            * (total_days + 2)
+        # The legacy Lead daily rate and its Logistics summary must never
+        # seed an individual training, including Leads with only one course.
+        return sum(
+            course._lcp_uber_amount()
+            for course in self.training_course_ids
         )
 
     def _sync_lcp_uber_to_logistics(self):
@@ -625,6 +603,7 @@ class CrmLead(models.Model):
         'ctrng',
         'total_training_price',
         'uber',
+        'lcp_total_uber_estimate',
         'lcp_payment_method',
         'lcp_cost_learning_partner',
         'lcp_total_rate_card',
@@ -656,7 +635,11 @@ class CrmLead(models.Model):
                 )
                 venue_cost = lead.venue or 0.0
                 catering_cost = lead.ctrng or 0.0
-                uber_cost = lead.uber or 0.0
+                uber_cost = (
+                    lead._get_lcp_uber_amount()
+                    if lead.training_course_ids
+                    else (lead.uber or 0.0)
+                )
                 per_diem_cost = lead.lcp_total_per_diem or 0.0
 
             # Operational costs before partner share.
@@ -928,6 +911,7 @@ class TrainingCourse(models.Model):
             'training_date_end',
             'duration',
             'location',
+            'lcp_uber_day_rate',
             'lead_id',
         }.intersection(vals):
             affected_leads._sync_lcp_uber_to_logistics()

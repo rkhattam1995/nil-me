@@ -54,6 +54,7 @@ class TrainingCourse(models.Model):
         string='Uber / Day',
         currency_field='lcp_currency_id',
         default=0.0,
+        copy=False,
     )
 
     lcp_per_diem_rate = fields.Monetary(
@@ -298,6 +299,15 @@ class TrainingCourse(models.Model):
 
         return 0
 
+    def _lcp_uber_amount(self):
+        """Only a manually entered daily rate on this On-site training adds Uber."""
+        self.ensure_one()
+        rate = self.lcp_uber_day_rate or 0.0
+        if self.location != 'On site' or rate <= 0.0:
+            return 0.0
+        days = self._lcp_line_days()
+        return rate * (days + 2) if days > 0 else 0.0
+
     def _lcp_ticket_records(self):
         self.ensure_one()
 
@@ -436,17 +446,8 @@ class TrainingCourse(models.Model):
                 )
                 total_instructor_cost = total_vendor_instructor
 
-            # Uber
-            total_uber = (
-                0.0
-                if is_online
-                else (
-                    (line.lcp_uber_day_rate or 0.0)
-                    * (days + 2)
-                    if days > 0
-                    else 0.0
-                )
-            )
+            # Uber is calculated exclusively from this training's manual rate.
+            total_uber = line._lcp_uber_amount()
 
             # Per-training ticket/hotel assignment.
             if is_online:
