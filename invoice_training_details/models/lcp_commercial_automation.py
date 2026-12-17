@@ -85,7 +85,7 @@ class TrainingCourse(models.Model):
             hotels = sum(self._lcp_hotel_records().mapped('price'))
             venue = self.lcp_venue_cost or 0.0
             catering = self.lcp_catering_cost or 0.0
-            uber = (self.lcp_uber_day_rate or 0.0) * (days + 2) if days > 0 else 0.0
+            uber = self._lcp_uber_amount()
         return partner + instructor + tickets + hotels + venue + catering + uber + per_diem
 
     def _lcp_autofill_cash_price_if_blank(self):
@@ -112,7 +112,7 @@ class TrainingCourse(models.Model):
             lead.with_context(skip_lcp_logistics_sync=True).write({
                 'venue': sum(courses.mapped('lcp_venue_cost')),
                 'ctrng': sum(courses.mapped('lcp_catering_cost')),
-                'uber': sum(courses.mapped('lcp_total_uber_estimate')),
+                'uber': lead._get_lcp_uber_amount(),
             })
 
     @api.onchange(
@@ -133,7 +133,7 @@ class TrainingCourse(models.Model):
                 )
                 lead.venue = sum(courses.mapped('lcp_venue_cost'))
                 lead.ctrng = sum(courses.mapped('lcp_catering_cost'))
-                lead.uber = sum(courses.mapped('lcp_total_uber_estimate'))
+                lead.uber = lead._get_lcp_uber_amount()
 
     def write(self, vals):
         result = super().write(vals)
@@ -372,7 +372,7 @@ class CrmLead(models.Model):
                 course._lcp_apply_country_vat()
                 course._lcp_autofill_cash_price_if_blank()
 
-    @api.onchange('venue', 'ctrng', 'uber')
+    @api.onchange('venue', 'ctrng')
     def _onchange_lcp_lead_logistics(self):
         for lead in self:
             onsite = lead.training_course_ids.filtered(lambda c: c.location == 'On site')
@@ -380,8 +380,7 @@ class CrmLead(models.Model):
                 course = onsite[0]
                 course.lcp_venue_cost = lead.venue or 0.0
                 course.lcp_catering_cost = lead.ctrng or 0.0
-                days = course._lcp_line_days()
-                course.lcp_uber_day_rate = (lead.uber or 0.0) / (days + 2) if days > 0 else 0.0
+                # Uber is a read-only Lead summary, never a daily-rate input.
 
     def write(self, vals):
         result = super().write(vals)
@@ -403,10 +402,10 @@ class CrmLead(models.Model):
                             )
                     if data:
                         course.with_context(skip_lcp_logistics_sync=True).write(data)
-        if not self.env.context.get('skip_lcp_logistics_sync') and {'venue', 'ctrng', 'uber'}.intersection(vals):
+        if not self.env.context.get('skip_lcp_logistics_sync') and {'venue', 'ctrng'}.intersection(vals):
             for lead in self:
                 onsite = lead.training_course_ids.filtered(lambda c: c.location == 'On site')
-                nonzero = any(vals.get(k) for k in ('venue', 'ctrng', 'uber') if k in vals)
+                nonzero = any(vals.get(k) for k in ('venue', 'ctrng') if k in vals)
                 if len(onsite) > 1:
                     # Form onchanges copy the sums of the onsite LCP lines to
                     # these lead-level summary fields. Saving those sums must
@@ -414,27 +413,25 @@ class CrmLead(models.Model):
                     expected = {
                         'venue': sum(onsite.mapped('lcp_venue_cost')),
                         'ctrng': sum(onsite.mapped('lcp_catering_cost')),
-                        'uber': sum(onsite.mapped('lcp_total_uber_estimate')),
                     }
                     is_synced = all(
                         abs((vals[key] or 0.0) - expected[key]) <= 0.01
                         for key in expected if key in vals
                     )
                     if nonzero and not is_synced:
-                        raise UserError(_('This Lead has more than one On-site Training. Enter Venue, Catering and Uber in each Training LCP.'))
+                        raise UserError(_('This Lead has more than one On-site Training. Enter Venue and Catering in each Training LCP.'))
                     continue
                 if len(onsite) == 1:
                     course = onsite[0]
                     data = {}
                     if 'venue' in vals: data['lcp_venue_cost'] = lead.venue or 0.0
                     if 'ctrng' in vals: data['lcp_catering_cost'] = lead.ctrng or 0.0
-                    if 'uber' in vals:
-                        days = course._lcp_line_days()
-                        if lead.uber and days <= 0:
-                            raise UserError(_('Set Training dates/duration before entering Uber.'))
-                        data['lcp_uber_day_rate'] = (lead.uber or 0.0) / (days + 2) if days > 0 else 0.0
                     if data:
                         course.with_context(skip_lcp_logistics_sync=True).write(data)
+        # An older form or API may still submit the Lead summary. Never use
+        # it as a source rate, and restore the true sum of the training inputs.
+        if not self.env.context.get('skip_lcp_logistics_sync') and {'uber', 'training_course_ids'}.intersection(vals):
+            self.filtered(lambda lead: lead.training_course_ids)._sync_lcp_uber_to_logistics()
         return result
 
     def action_new_purchase_order(self):
