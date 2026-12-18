@@ -207,6 +207,22 @@ class SaleOrder(models.Model):
             'training_type': self.training_type,
             
         })
+        if self.company_id.country_id.code == 'AE':
+            vals['bank_details'] = (
+                '<p><strong>Bank Details:</strong><br/>'
+                '<strong>Account Name:</strong> NIL Data Communications Middle East DMCC<br/>'
+                '<strong>Bank Name:</strong> Emirates Islamic Bank<br/>'
+                '<strong>Bank Branch:</strong> JLT – Dubai- UAE<br/>'
+                '<strong>Swiftcode:</strong> MEBLAEAD<br/>'
+                '<strong>Account Currency:</strong> USD<br/>'
+                '<strong>IBAN:</strong> AE690340003528215597102</p>'
+            )
+        if (self.partner_id.commercial_partner_id.name or '').strip().casefold() == 'enterone corporation':
+            vals['term_and_cond'] = (
+                '<p><strong>Terms &amp; Conditions:</strong></p>'
+                '<ul><li><strong>Payment Terms:</strong> Net 60 after delivery.</li>'
+                '<li><strong>Enterone PO#:</strong> </li></ul>'
+            )
         return vals
         
     # ks_qr_code = fields.Binary("KSA QR Code", compute="_compute_ksa_qr_code")
