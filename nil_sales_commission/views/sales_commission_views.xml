@@ -14,7 +14,7 @@
                   decoration-muted="state == 'excluded'">
 
                 <field name="commission_date"
-                       string="Invoice Date"/>
+                       string="Date"/>
 
                 <field name="invoice_id"/>
 
@@ -36,7 +36,11 @@
                 <field name="customer_id"/>
 
                 <field name="invoiced_currency_id" string="Currency"/>
-                <field name="invoiced_basis" string="Total Rate Card (USD)"/>
+                <field name="completed_price" optional="show"/>
+                <field name="completed_cost" optional="show"/>
+                <field name="completed_profit" optional="show"/>
+                <field name="completed_cost_source" optional="show"/>
+                <field name="invoiced_basis" string="Commission Basis (USD)"/>
                 <field name="profit_lcp_currency_id" string="LCP Currency" optional="show"/>
                 <field name="profit_total_rate_card" string="LCP Total Rate Card" optional="show"/>
                 <field name="profit_margin_pct" string="Profit Margin" widget="percentage" optional="show"/>
@@ -160,8 +164,8 @@
                                    readonly="state == 'paid'"/>
 
                             <field name="commission_date"
-                                   string="Invoice Date"
-                                   readonly="state == 'paid'"/>
+                                   string="Date"
+                                   readonly="state == 'paid' or auto_key == 'completed'"/>
 
                         </group>
 
@@ -178,14 +182,19 @@
 
                             <field name="salesperson_id"
                                    string="Commission For"
-                                   readonly="state == 'paid' or auto_key in ('ruba', 'salesperson')"/>
+                                   readonly="state == 'paid' or auto_key in ('ruba', 'salesperson', 'completed')"/>
 
                             <field name="commission_rate" invisible="invoiced_policy_id"
                                    readonly="state == 'paid' or auto_key == 'salesperson'"/>
                             <field name="currency_id" invisible="invoiced_policy_id"
                                    readonly="state == 'paid'"/>
                             <field name="training_value" invisible="invoiced_policy_id"
-                                   string="Legacy Total Rate Card" readonly="state == 'paid'"/>
+                                   string="Commission Basis" readonly="state == 'paid' or auto_key == 'completed'"/>
+                            <field name="completed_price" invisible="auto_key != 'completed'"/>
+                            <field name="completed_cost" invisible="auto_key != 'completed'"/>
+                            <field name="completed_profit" invisible="auto_key != 'completed'"/>
+                            <field name="completed_cost_source" invisible="auto_key != 'completed'"/>
+                            <field name="completed_note" invisible="not completed_note"/>
                             <field name="commission_amount" invisible="invoiced_policy_id" readonly="1"/>
                             <field name="commission_amount_aed" invisible="invoiced_policy_id"
                                    string="Commission Amount AED (3.6725)" readonly="1"/>
@@ -426,8 +435,8 @@
         <field name="search_view_id"
                ref="view_sales_commission_search"/>
         <!-- Excluded rows disappear from the normal working ledger. -->
-        <field name="domain">[('state', '!=', 'excluded'), ('auto_key', '!=', 'ruba'), ('is_auto_ruba', '=', False), '|', ('salesperson_id', '=', False), ('salesperson_id.name', 'not ilike', 'Ruba Khattam')]</field>
-        <field name="context">{'group_by': ['currency_id', 'salesperson_id']}</field>
+        <field name="domain">[('superseded_by_completed', '=', False), ('state', '!=', 'excluded'), ('auto_key', '!=', 'ruba'), ('is_auto_ruba', '=', False), '|', ('salesperson_id', '=', False), ('salesperson_id.name', 'not ilike', 'Ruba Khattam')]</field>
+        <field name="context">{'group_by': ['salesperson_id']}</field>
     </record>
 
     <record id="action_sales_commission_excluded" model="ir.actions.act_window">
@@ -446,7 +455,7 @@
         <field name="view_mode">pivot,tree,form</field>
         <field name="search_view_id"
                ref="view_sales_commission_search"/>
-        <field name="domain">[('auto_key', '!=', 'ruba'), ('is_auto_ruba', '=', False), '|', ('salesperson_id', '=', False), ('salesperson_id.name', 'not ilike', 'Ruba Khattam')]</field>
+        <field name="domain">[('superseded_by_completed', '=', False), ('auto_key', '!=', 'ruba'), ('is_auto_ruba', '=', False), '|', ('salesperson_id', '=', False), ('salesperson_id.name', 'not ilike', 'Ruba Khattam')]</field>
     </record>
 
     <menuitem id="menu_nil_commission_root"

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ir_cron_completed_commissions" model="ir.cron">
+        <field name="name">NIL: refresh Completed commissions</field>
+        <field name="model_id" ref="model_nil_sales_commission"/>
+        <field name="state">code</field>
+        <field name="code">model._nil_sync_completed_leads()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">hours</field>
+        <field name="numbercall">-1</field>
+        <field name="doall" eval="False"/>
+    </record>
+    <function model="nil.sales.commission" name="_nil_sync_completed_leads"/>
+</odoo>
