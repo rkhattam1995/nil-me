@@ -61,3 +61,34 @@ The module reads that field dynamically and does not redefine it.
 
 ## Invoicing trigger
 A commission is created only when a customer invoice linked to the CRM opportunity through its Sales Order is posted. Marking the opportunity Won does not create a commission. If the last posted invoice is reset to draft/cancelled, an unpaid Pending commission is cancelled.
+
+## Invoiced Training preview
+
+Under **CRM > Commissions > Training – Invoiced**, a Commission Manager can
+create a private policy selecting the salesperson, companies, policy dates,
+USD target/minimum, margin bands and commission rates. Policy data is stored
+in Odoo rather than source control. Special projects and invoices can be
+excluded explicitly. The minimum may be applied from the invoice crossing
+it, or retrospectively to the policy period, as configured.
+
+**Calculate Invoiced** produces a read-only, temporary report based on
+posted external customer training invoices, before tax, across the selected
+companies. Each logical invoice appears once. Different companies' different
+invoices are not merged merely because their invoice numbers match.
+Cash uses the identified invoiced revenue; CLC allocates the rate card
+proportionately to billed contract revenue and caps allocations by original
+training record, including earlier and other-owner invoices. Linked posted
+credit notes reduce invoiced amounts as of the policy end date. Missing
+currency rates, ambiguous course allocation, and mixed PS/training invoices
+require review rather than an automatic estimate. Unlinked credit notes
+are flagged separately. The legacy commission ledger, payment processing,
+and journal entries are not recalculated by this preview. The legacy
+backfill runs on new installs only, not when this module is upgraded.
+
+### Verification
+
+Pure calculation tests:
+`python -m unittest discover -s nil_sales_commission/tests -v`.
+Before deploying, install/upgrade the module in a representative Odoo 17
+test database and verify training # / invoice # mapping, downpayments,
+partial refunds, currency conversion and access rights with real documents.
