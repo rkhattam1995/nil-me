@@ -42,6 +42,26 @@ class TestTrainingInvoicedEngine(unittest.TestCase):
         self.assertEqual(engine.commission_rate(50, *args), 4)
         self.assertIsNone(engine.commission_rate(None, *args))
 
+    def test_invoiced_estimate_independent_of_payment_threshold(self):
+        basis, potential = 2000, 80
+        self.assertFalse(engine.threshold_eligible(2000, 2000, 10000))
+        self.assertEqual(engine.invoiced_estimate(basis, potential), (4.0, 80))
+        self.assertEqual(engine.invoiced_estimate(basis, potential, True), (0, 0))
+        self.assertEqual(engine.invoiced_estimate(0, 0), (0, 0))
+
+    def test_ledger_read_does_not_recompute_history(self):
+        import ast
+        ledger = file.parent / 'invoiced_ledger.py'
+        tree = ast.parse(ledger.read_text())
+        compute = next(node for node in ast.walk(tree)
+                       if isinstance(node, ast.FunctionDef)
+                       and node.name == '_compute_invoiced_display')
+        forbidden = {'_calculate_invoiced_values', 'new', 'create', 'write',
+                     'action_refresh', 'action_open_preview'}
+        calls = {node.func.attr for node in ast.walk(compute)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+        self.assertFalse(forbidden & calls)
+
     def test_threshold_modes(self):
         self.assertFalse(engine.threshold_eligible(200, 600, 500))
         self.assertTrue(engine.threshold_eligible(500, 600, 500))
@@ -50,3 +70,4 @@ class TestTrainingInvoicedEngine(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+

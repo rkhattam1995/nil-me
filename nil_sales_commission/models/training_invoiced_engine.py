@@ -35,3 +35,10 @@ def net_refund_factor(invoice_amount, refund_amount):
 
 def threshold_eligible(cumulative, period_total, threshold, retroactive=False):
     return (period_total if retroactive else cumulative) + 1e-8 >= threshold
+
+
+def invoiced_estimate(basis, potential, needs_review=False):
+    """Return margin-based estimate independently of settlement thresholds."""
+    if needs_review or basis <= 0:
+        return 0.0, 0.0
+    return potential / basis * 100.0, potential
