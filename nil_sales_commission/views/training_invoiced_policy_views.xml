@@ -12,6 +12,7 @@
                 <field name="date_to"/>
                 <field name="currency_id" column_invisible="1"/>
                 <field name="threshold_usd"/>
+                <field name="ledger_cache_date"/>
             </tree>
         </field>
     </record>
@@ -38,6 +39,7 @@
                             <field name="target_usd"/>
                             <field name="threshold_usd"/>
                             <field name="threshold_mode"/>
+                            <field name="ledger_cache_date"/>
                         </group>
                     </group>
                     <group string="Exclusions (special programs only)">
@@ -57,7 +59,7 @@
                         </group>
                     </group>
                     <div class="alert alert-info" role="alert">
-                        Invoiced estimate only. Cash uses untaxed invoice revenue; CLC uses the invoiced portion of the Rate Card. No payment or journal entry is created.
+                        Invoiced estimate only. Cash uses untaxed invoice revenue; CLC uses the invoiced portion of the Rate Card. Click Calculate Invoiced after source data changes. The Commission Ledger displays the last successful calculation, not an automatic recalculation. No payment or journal entry is created.
                     </div>
                 </sheet>
             </form>
@@ -80,6 +82,7 @@
                         </group>
                         <group>
                             <field name="total_basis_usd"/>
+                            <field name="annual_basis_usd"/>
                             <field name="total_commission_usd"/>
                             <field name="duplicate_count"/>
                             <field name="review_count"/>
@@ -100,11 +103,12 @@
                             <field name="commission_rate"/>
                             <field name="commission_usd" sum="Estimated"/>
                             <field name="status"/>
+                            <field name="payment_threshold_met"/>
                             <field name="notes" optional="show"/>
                         </tree>
                     </field>
                     <div class="alert alert-info" role="alert">
-                        Review entries may contain identified basis but never generate estimated commission. Unresolved invoices and unlinked credit notes require accounting review before settlement.
+                        Calculated commission shows the margin-based estimate before payment conditions. Accumulated Posted Training includes posted eligible training invoices even if the CRM deal later left the Invoiced stage. Only Invoiced-stage deals appear as commission estimates. Review entries may contain identified basis but never generate estimated commission. Unresolved invoices and unlinked credit notes require accounting review before settlement.
                     </div>
                 </sheet>
             </form>
@@ -120,3 +124,4 @@
               action="action_training_commission_policy" sequence="4"
               groups="nil_sales_commission.group_nil_commission_manager"/>
 </odoo>
+

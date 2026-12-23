@@ -10,6 +10,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 from .training_invoiced_engine import (
     allocate_rate_card,
+    invoiced_estimate,
     commission_rate,
     net_refund_factor,
     threshold_eligible,
@@ -65,6 +66,74 @@ class TrainingCommissionPolicy(models.Model):
     middle_rate = fields.Float(required=True, string='Middle Band Commission (%)')
     upper_rate = fields.Float(required=True, string='Upper Band Commission (%)')
 
+    # Persist only estimates from an explicit successful calculation.
+    # Ledger/list/form/export reads never trigger the full-period scan.
+    ledger_cache_json = fields.Json(readonly=True, copy=False)
+    ledger_cache_date = fields.Datetime(
+        string='Last Invoiced Calculation', readonly=True, copy=False)
+
+    def write(self, vals):
+        inputs = {
+            'active', 'salesperson_id', 'company_ids', 'date_from', 'date_to',
+            'currency_id', 'invoiced_stage_ids', 'excluded_tag_ids',
+            'excluded_lead_ids', 'excluded_invoice_ids', 'target_usd',
+            'threshold_usd', 'threshold_mode', 'lower_margin', 'upper_margin',
+            'lower_rate', 'middle_rate', 'upper_rate',
+        }
+        # A policy edit invalidates the old result, rather than presenting
+        # values computed under different rules.
+        if inputs.intersection(vals):
+            vals = dict(vals, ledger_cache_json=False, ledger_cache_date=False)
+        return super().write(vals)
+
+    def _store_invoiced_ledger_cache(self, rows):
+        """Map results onto exactly one existing active ledger row per invoice."""
+        self.ensure_one()
+        if not self.env.user.has_group('nil_sales_commission.group_nil_commission_manager'):
+            raise AccessError(_('Commission Manager access is required.'))
+        if self.company_ids - self.env.user.company_ids:
+            raise AccessError(_('Access to all policy companies is required.'))
+        Preview = self.env['nil.training.commission.preview']
+        invoices = self.env['account.move'].sudo().browse([row['invoice_id'] for row in rows])
+        by_invoice = {inv.id: Preview._key(inv) for inv in invoices}
+        rows_by_key = {by_invoice[row['invoice_id']]: row for row in rows}
+        Ledger = self.env['nil.sales.commission'].sudo().with_context(
+            allowed_company_ids=self.company_ids.ids)
+        ledger_rows = Ledger.search([
+            ('active', '=', True), ('invoice_id', '!=', False),
+            ('salesperson_id', '=', self.salesperson_id.id),
+            ('company_id', 'in', self.company_ids.ids),
+            ('invoice_id.invoice_date', '>=', self.date_from),
+            ('invoice_id.invoice_date', '<=', self.date_to),
+            ('state', 'not in', ['excluded', 'cancelled']),
+        ], order='id')
+        canonical = set()
+        cache = {}
+        for ledger in ledger_rows:
+            key = Preview._key(ledger.invoice_id)
+            if key in canonical:
+                continue
+            canonical.add(key)
+            # A historical paid record remains authoritative; never put
+            # the same invoice's calculation onto another pending record.
+            row = rows_by_key.get(key)
+            if not row or ledger.state == 'paid':
+                continue
+            cache[str(ledger.id)] = {
+                'invoice_id': ledger.invoice_id.id,
+                'basis_usd': row['basis_usd'],
+                'cumulative_usd': row['cumulative_usd'],
+                'commission_rate': row['commission_rate'],
+                'commission_usd': row['commission_usd'],
+                'status': row['status'],
+                'payment_threshold_met': row['payment_threshold_met'],
+                'notes': str(row['notes'] or ''),
+            }
+        self.write({
+            'ledger_cache_json': cache,
+            'ledger_cache_date': fields.Datetime.now(),
+        })
+
     @api.constrains('date_from', 'date_to', 'threshold_usd', 'target_usd', 'salesperson_id', 'active',
                     'lower_margin', 'upper_margin', 'lower_rate', 'middle_rate',
                     'upper_rate', 'currency_id', 'company_ids')
@@ -105,7 +174,8 @@ class TrainingCommissionPreview(models.TransientModel):
     policy_id = fields.Many2one('nil.training.commission.policy', required=True, readonly=True)
     currency_id = fields.Many2one('res.currency', related='policy_id.currency_id', readonly=True)
     line_ids = fields.One2many('nil.training.commission.preview.line', 'preview_id', readonly=True)
-    total_basis_usd = fields.Monetary(string='Total Identified Basis', currency_field='currency_id', readonly=True)
+    total_basis_usd = fields.Monetary(string='Invoiced-stage Basis USD', currency_field='currency_id', readonly=True)
+    annual_basis_usd = fields.Monetary(string='Accumulated Posted Training USD', currency_field='currency_id', readonly=True)
     total_commission_usd = fields.Monetary(string='Invoiced Commission (Estimate)', currency_field='currency_id', readonly=True)
     threshold_reached = fields.Boolean(readonly=True)
     review_count = fields.Integer(string='Invoices Requiring Review', readonly=True)
@@ -326,10 +396,14 @@ class TrainingCommissionPreview(models.TransientModel):
                 leads & policy.excluded_lead_ids.sudo()
                 or leads.mapped('tag_ids') & policy.excluded_tag_ids.sudo()
             )
-            # Only the configured Invoiced CRM stage, not Completed.
+            # The report shows only Invoiced-stage deals. Posted training
+            # remains part of the annual invoicing target after completion;
+            # moving a lead to Completed must not erase earlier invoicing.
             stage_eligible = bool(leads and all(lead.stage_id in stages for lead in leads))
-            in_period = bool(selected and not excluded_project and (stage_eligible or not leads)
-                             and invoice.invoice_date >= policy.date_from)
+            period_scope = bool(selected and not excluded_project
+                                and invoice.invoice_date >= policy.date_from)
+            in_period = period_scope and (stage_eligible or not leads)
+            counts_for_target = period_scope and bool(leads)
             allocations, reason = self._invoice_allocations(invoice)
             if allocations is None and not reason:
                 continue
@@ -397,17 +471,19 @@ class TrainingCommissionPreview(models.TransientModel):
                         potential += portion * rate / 100.0
             elif reason:
                 blocked_card.update(candidate_cards)
-            if not in_period:
+            if not in_period and not counts_for_target:
                 continue
             prepared.append({
                 'invoice': invoice, 'basis': usd.round(basis),
+                'show': in_period, 'counts_for_target': counts_for_target,
                 'potential': potential, 'margin': (
                     sum(amount * margin for amount, margin in margins) / basis
                     if basis > 0 and not reason else 0.0),
                 'reason': reason,
             })
 
-        total_basis = sum(row['basis'] for row in prepared)
+        total_basis = sum(row['basis'] for row in prepared if row['show'])
+        annual_basis = sum(row['basis'] for row in prepared if row['counts_for_target'])
         running_basis = 0.0
         total_commission = 0.0
         rows = []
@@ -415,13 +491,17 @@ class TrainingCommissionPreview(models.TransientModel):
         for row in prepared:
             invoice = row['invoice']
             basis = row['basis']
-            running_basis += basis
-            eligible = threshold_eligible(running_basis, total_basis, policy.threshold_usd,
+            if row['counts_for_target']:
+                running_basis += basis
+            if not row['show']:
+                continue
+            eligible = threshold_eligible(running_basis, annual_basis, policy.threshold_usd,
                                            policy.threshold_mode == 'retroactive')
             reason = row['reason']
-            # A review invoice can contribute positively identified basis,
-            # but cannot generate a payable or estimated commission amount.
-            commission = usd.round(row['potential']) if eligible and not reason else 0.0
+            # Always display the margin-based Invoiced estimate. The minimum
+            # is a separate settlement condition, never a zero commission rate.
+            rate, raw_estimate = invoiced_estimate(basis, row['potential'], bool(reason))
+            commission = usd.round(raw_estimate)
             if reason:
                 review += 1
             total_commission += commission
@@ -430,15 +510,17 @@ class TrainingCommissionPreview(models.TransientModel):
                 'invoice_date': invoice.invoice_date,
                 'basis_usd': basis, 'cumulative_usd': running_basis,
                 'margin_pct': row['margin'],
-                'commission_rate': row['potential'] / basis * 100.0 if basis and eligible and not reason else 0.0,
+                'commission_rate': rate,
+                'payment_threshold_met': eligible,
                 'commission_usd': commission,
                 'status': ('review' if reason else 'eligible' if eligible else 'below'),
                 'notes': reason or '',
             })
         return rows, {
             'total_basis_usd': total_basis,
+            'annual_basis_usd': annual_basis,
             'total_commission_usd': total_commission,
-            'threshold_reached': threshold_eligible(total_basis, total_basis, policy.threshold_usd),
+            'threshold_reached': threshold_eligible(annual_basis, annual_basis, policy.threshold_usd),
             'review_count': review, 'duplicate_count': duplicate_count,
             'unlinked_credit_count': unmatched_credits,
         }
@@ -448,6 +530,7 @@ class TrainingCommissionPreview(models.TransientModel):
         rows, totals = self._calculate_invoiced_values()
         self.write(dict(totals, line_ids=[Command.clear()] + [Command.create(row) for row in rows]))
         policy = self.policy_id
+        policy._store_invoiced_ledger_cache(rows)
         return {
             'type': 'ir.actions.act_window',
             'name': _('Invoiced Training Commission'),
@@ -472,10 +555,12 @@ class TrainingCommissionPreviewLine(models.TransientModel):
     margin_pct = fields.Float(readonly=True, string='Weighted Margin (%)')
     commission_rate = fields.Float(readonly=True, string='Effective Commission (%)')
     commission_usd = fields.Monetary(currency_field='currency_id', readonly=True, string='Estimated Commission USD')
-    status = fields.Selection([('review', 'Review'), ('eligible', 'Minimum Reached'), ('below', 'Below Minimum')], readonly=True)
+    payment_threshold_met = fields.Boolean(string='Payment Threshold Met', readonly=True)
+    status = fields.Selection([('review', 'Review'), ('eligible', 'Calculated'), ('below', 'Calculated; threshold pending')], readonly=True)
     notes = fields.Char(readonly=True, string='Review Reason')
 
     _sql_constraints = [
         ('unique_preview_invoice', 'unique(preview_id, invoice_id)',
          'The same invoice cannot appear twice in a preview.'),
     ]
+
