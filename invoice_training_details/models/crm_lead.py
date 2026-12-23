@@ -287,6 +287,34 @@ class Lead(models.Model):
 
             rec.total_price_all = ticket_total + hotel_total + cost_details_total + instructor_logistics + venue + uber + ctrng
 
+    # Legacy CRM export fields: reuse the current per-training LCP results.
+    # Do not recalculate partner costs or add lead-level expenses a second time.
+    @api.depends(
+        'training_course_ids',
+        'training_course_ids.lcp_total_costs',
+        'lcp_total_costs',
+    )
+    def _compute_margin1(self):
+        for lead in self:
+            courses = lead.training_course_ids
+            lead.margin1 = (
+                sum(courses.mapped('lcp_total_costs'))
+                if courses else lead.lcp_total_costs
+            )
+
+    @api.depends(
+        'training_course_ids',
+        'training_course_ids.lcp_nilme_profit',
+        'lcp_nilme_profit',
+    )
+    def _compute_nilme_share(self):
+        for lead in self:
+            courses = lead.training_course_ids
+            lead.nilme_share = (
+                sum(courses.mapped('lcp_nilme_profit'))
+                if courses else lead.lcp_nilme_profit
+            )
+
     @api.depends('pro_service_ids.price')
     def _compute_service_price(self):
         for rec in self:
