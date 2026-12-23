@@ -50,11 +50,11 @@
                 <field name="profit_lcp_review" optional="hide"/>
                 <field name="invoiced_rate"/>
                 <field name="invoiced_amount"/>
-                <field name="invoiced_status"/>
-                <field name="invoiced_threshold_status" optional="show"/>
-                <field name="invoiced_refreshed_at" optional="show"/>
-                <field name="invoiced_cumulative" optional="hide"/>
-                <field name="invoiced_notes" optional="hide"/>
+                <field name="invoiced_status" column_invisible="1"/>
+                <field name="invoiced_threshold_status" column_invisible="1"/>
+                <field name="invoiced_refreshed_at" column_invisible="1"/>
+                <field name="invoiced_cumulative" column_invisible="1"/>
+                <field name="invoiced_notes" column_invisible="1"/>
                 <field name="currency_id" optional="hide"/>
                 <field name="commission_paid_amount" string="Paid (historical)" optional="hide"/>
                 <field name="state"
