@@ -192,6 +192,9 @@
                                    string="Rate Card" readonly="state == 'paid' or auto_key == 'completed'"/>
                             <field name="completed_price" invisible="auto_key != 'completed'"/>
                             <field name="completed_cost" invisible="auto_key != 'completed'"/>
+                            <field name="completed_manual_cost"
+                                   invisible="auto_key != 'completed' or completed_cost_source == 'PO'"
+                                   readonly="state == 'paid'"/>
                             <field name="completed_profit" invisible="auto_key != 'completed'"/>
                             <field name="completed_cost_source" invisible="auto_key != 'completed'"/>
                             <field name="completed_note" invisible="not completed_note"/>

@@ -29,6 +29,9 @@ class SalesCommission(models.Model):
         string='PO Amount (USD)', currency_field='currency_id', readonly=True, copy=False)
     completed_profit = fields.Monetary(
         string='Profit (USD)', currency_field='currency_id', readonly=True, copy=False)
+    completed_manual_cost = fields.Monetary(
+        string='Manual Cost (USD)', currency_field='currency_id', copy=False,
+        help='Used when the deal has no Purchase Order.')
     completed_cost_source = fields.Char(string='Cost From', readonly=True, copy=False)
     completed_note = fields.Char(string='Completed Notes', readonly=True, copy=False)
     # Unpaid invoice rows of a lead that is settled by its Completed row.
@@ -43,6 +46,18 @@ class SalesCommission(models.Model):
             ON nil_sales_commission (lead_id)
             WHERE auto_key = 'completed' AND active IS TRUE
         """)
+
+    def write(self, vals):
+        manual = 'completed_manual_cost' in vals
+        if manual:
+            if (vals['completed_manual_cost'] or 0.0) < 0:
+                raise UserError(_('The cost cannot be negative.'))
+            if self.filtered(lambda r: r.state == 'paid'):
+                raise UserError(_('Use Reset to Draft before editing a paid commission.'))
+        result = super().write(vals)
+        if manual:
+            self._nil_refresh_completed_rows()
+        return result
 
     def _nil_completed_lead_ids(self):
         return self.sudo().search([
@@ -156,14 +171,17 @@ class SalesCommission(models.Model):
         else:
             price = sum(prices)
             amount, result = lead._nil_completed_order_cost(usd)
+            typed = row.completed_manual_cost if row else 0.0
+            if typed > 0.0 and (amount is None or result != 'po'):
+                amount, result = typed, 'manual'
             if amount is None:
                 # A missing cost is never treated as zero cost.
-                note = result
+                note = _('%s Enter Manual Cost on this line.', result)
             else:
                 cost = amount
                 profit = price - cost
                 margin = profit / price * 100.0
-                source = 'PO' if result == 'po' else 'Sales Order'
+                source = {'po': 'PO', 'so': 'Sales Order', 'manual': 'Manual'}[result]
 
         # Same rate method as the ledger: fixed rate, else the policy bands.
         rate = row.commission_rate if row and row.salesperson_id == user else 0.0
@@ -187,7 +205,7 @@ class SalesCommission(models.Model):
                        or lead.tag_ids & policy.excluded_tag_ids):
             profit, note = 0.0, _('Excluded by the commission policy.')
         if source == 'Sales Order' and not note:
-            note = _('No PO: cost taken from the Sales Order, please check.')
+            note = _('No PO: cost taken from the Sales Order. Enter Manual Cost to replace it.')
 
         return {
             'lead_id': lead.id,
