@@ -220,10 +220,17 @@ class SalesCommission(models.Model):
             'profit_onsite_cost': 'lcp_all_onsite_expenses',
         }
         for rec in self:
-            if rec.invoice_id:
+            lead = rec.lead_id.sudo()
+            completed = bool(
+                lead and (lead.stage_id.name or '').strip().lower() == 'completed')
+            if completed:
+                # Completed profitability is lead-based, not invoice-based.
+                courses = lead.training_course_ids.sudo()
+                reason = False if courses else _('No CRM training price on Completed lead.')
+            elif rec.invoice_id:
                 courses, reason = rec.invoice_id._nil_commission_lcp_courses()
             else:
-                courses = rec.lead_id.sudo().training_course_ids
+                courses = lead.training_course_ids
                 reason = False if courses else _('No original CRM training LCP.')
             currencies = courses.mapped('lcp_currency_id')
             if courses and (len(currencies) != 1 or any(not c.lcp_currency_id for c in courses)):
@@ -244,9 +251,7 @@ class SalesCommission(models.Model):
             rec.profit_total_rate_card = sum(course._nil_commission_lcp_rate_card() for course in valid)
             # Completed uses the CRM training price, not invoice revenue.
             # Keep the original LCP breakdown for other stages.
-            lead = rec.lead_id.sudo()
-            if (lead and (lead.stage_id.name or '').strip().lower() == 'completed'
-                    and not reason):
+            if completed and not reason:
                 cost, cost_review = rec._nil_completed_koenig_cost(lead)
                 if cost_review:
                     rec.profit_lcp_review = cost_review
