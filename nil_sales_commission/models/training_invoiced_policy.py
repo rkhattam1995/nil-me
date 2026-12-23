@@ -388,8 +388,12 @@ class TrainingCommissionPreview(models.TransientModel):
         blocked_card = set()
         prepared = []
         duplicate_count = 0
-        stages = policy.invoiced_stage_ids.sudo() or self.env['crm.stage'].sudo().search([
-            ('name', '=ilike', 'Invoiced')])
+        # Completed is always commission-eligible alongside configured Invoiced stages.
+        # CRM stage progression must never remove an otherwise eligible invoice.
+        stages = (policy.invoiced_stage_ids.sudo() or self.env['crm.stage'].sudo().search([
+            ('name', '=ilike', 'Invoiced')]))
+        stages |= self.env['crm.stage'].sudo().search([
+            ('name', '=ilike', 'Completed')])
         for group in groups.values():
             selected = group.filtered(lambda move: (
                 move._nil_get_deal_salesperson() == policy.salesperson_id
@@ -402,9 +406,8 @@ class TrainingCommissionPreview(models.TransientModel):
                 leads & policy.excluded_lead_ids.sudo()
                 or leads.mapped('tag_ids') & policy.excluded_tag_ids.sudo()
             )
-            # The report shows only Invoiced-stage deals. Posted training
-            # remains part of the annual invoicing target after completion;
-            # moving a lead to Completed must not erase earlier invoicing.
+            # Include both Invoiced and Completed CRM leads in commission rows.
+            # Moving a lead to Completed must not remove earlier invoicing.
             stage_eligible = bool(leads and all(lead.stage_id in stages for lead in leads))
             period_scope = bool(selected and not excluded_project
                                 and invoice.invoice_date >= policy.date_from)
