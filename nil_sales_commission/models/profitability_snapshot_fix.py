@@ -1,162 +1,183 @@
 # -*- coding: utf-8 -*-
-from odoo import api, fields, models
+"""One authoritative source: the original CRM training's live LCP."""
+from odoo import _, api, fields, models
+
+
+class TrainingCourse(models.Model):
+    _inherit = 'training.course'
+
+    def _nil_commission_crm_root(self):
+        """Follow copies to their original CRM row, never use a document copy."""
+        self.ensure_one()
+        seen = set()
+        course = self.sudo()
+        while course and course.id not in seen:
+            seen.add(course.id)
+            if course.lead_id and course in course.lead_id.training_course_ids:
+                return course
+            course = course.source_training_course_id
+        return self.browse().sudo()
+
+    def _nil_commission_match_root(self, candidates):
+        self.ensure_one()
+        root = self._nil_commission_crm_root()
+        if root:
+            # An explicit source pointing to a different lead is a conflict.
+            return root if root in candidates else candidates.browse()
+        matches = candidates.filtered(lambda c: c.training_id == self.training_id)
+        return matches if self.training_id and len(matches) == 1 else candidates.browse()
+
+
+class AccountMove(models.Model):
+    _inherit = 'account.move'
+
+    def _nil_commission_lcp_candidates(self):
+        """Return original CRM courses belonging to this invoice's deal(s)."""
+        self.ensure_one()
+        invoice = self.sudo()
+        orders = invoice._nil_get_commission_sale_orders()
+        snapshots = invoice.training_course_ids | orders.mapped('training_course_ids')
+        leads = orders.mapped('opportunity_id')
+        for snapshot in snapshots:
+            root = snapshot._nil_commission_crm_root()
+            if root:
+                leads |= root.lead_id
+        if not leads:
+            leads = invoice._nil_get_commission_lead().sudo()
+        return orders, leads.mapped('training_course_ids').sudo(), leads
+
+    def _nil_commission_lcp_line(self, line, candidates):
+        """Resolve exactly one course for a commercial invoice line."""
+        self.ensure_one()
+        empty = candidates.browse()
+        sale_lines = line.sudo().sale_line_ids
+        if sale_lines and all(sale_lines.mapped('is_downpayment')):
+            return empty
+        explicit = empty
+        for sale_line in sale_lines:
+            if sale_line.is_downpayment:
+                return empty
+            if sale_line.nil_sync_training_id:
+                match = sale_line.nil_sync_training_id._nil_commission_match_root(candidates)
+                if not match:
+                    return empty
+                explicit |= match
+            else:
+                matches = candidates.filtered(lambda c: c.training_id == sale_line.product_id)
+                if len(matches) != 1:
+                    return empty
+                explicit |= matches
+        if sale_lines:
+            return explicit if len(explicit) == 1 else empty
+        matches = candidates.filtered(lambda c: c.training_id == line.product_id)
+        if len(matches) == 1:
+            return matches
+        if len(matches) > 1:
+            # Legacy invoice snapshot can disambiguate identical products.
+            roots = empty
+            for snapshot in self.sudo().training_course_ids.filtered(
+                    lambda c: c.training_id == line.product_id):
+                roots |= snapshot._nil_commission_match_root(candidates)
+            return roots if len(roots) == 1 else empty
+        return empty
+
+    def _nil_commission_lcp_courses(self):
+        self.ensure_one()
+        orders, candidates, leads = self._nil_commission_lcp_candidates()
+        empty = candidates.browse()
+        if self.sudo().pro_service_ids or orders.mapped('pro_service_ids'):
+            return empty, _('Professional Services or mixed invoice; LCP not attributed.')
+        if not candidates:
+            return empty, _('No original CRM training LCP linked to this invoice.')
+        lines = self.sudo().invoice_line_ids.filtered(
+            lambda l: l.display_type in (False, 'product') and abs(l.price_subtotal) > 1e-8)
+        courses = empty
+        for line in lines:
+            if line.sale_line_ids and all(line.sale_line_ids.mapped('is_downpayment')):
+                if len(orders) != 1:
+                    return empty, _('Down payment across multiple orders requires review.')
+                # All courses actually contracted on this order, not every lead row.
+                for sale_line in orders.order_line.filtered(
+                        lambda l: l.display_type in (False, 'product') and not l.is_downpayment):
+                    source = sale_line.nil_sync_training_id
+                    matches = (source._nil_commission_match_root(candidates) if source else
+                               candidates.filtered(lambda c: c.training_id == sale_line.product_id))
+                    if len(matches) != 1:
+                        return empty, _('Down payment training allocation requires review.')
+                    courses |= matches
+                continue
+            match = self._nil_commission_lcp_line(line, candidates)
+            if not match:
+                return empty, _('Invoice line cannot be matched uniquely to its original CRM training.')
+            courses |= match
+        if not courses:
+            return empty, _('No commercial invoice line matched to CRM training.')
+        return courses, False
 
 
 class SalesCommission(models.Model):
     _inherit = 'nil.sales.commission'
 
-    # Read-only LCP display. Nothing in the underlying LCP is modified.
-    profit_total_rate_card = fields.Float(
-        string='Total Rate Card', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_partner_share = fields.Float(
-        string='Partner Share', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_instructor_cost = fields.Float(
-        string='Instructor Cost', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_logistics_cost = fields.Float(
-        string='Logistics Cost', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_ticket_cost = fields.Float(
-        string='Tickets', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_hotel_cost = fields.Float(
-        string='Hotels', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_per_diem_cost = fields.Float(
-        string='Per Diem', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_uber_cost = fields.Float(
-        string='Uber', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_venue_cost = fields.Float(
-        string='Venue', compute='_compute_profit_margin_summary', compute_sudo=True)
-    profit_catering_cost = fields.Float(
-        string='Catering', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_total_rate_card = fields.Float(string='Total Rate Card', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_training_value = fields.Float(string='LCP Training Value', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_partner_share = fields.Float(string='Partner Share', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_instructor_cost = fields.Float(string='Instructor Cost', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_logistics_cost = fields.Float(string='Logistics Cost', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_ticket_cost = fields.Float(string='Tickets', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_hotel_cost = fields.Float(string='Hotels', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_per_diem_cost = fields.Float(string='Per Diem', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_uber_cost = fields.Float(string='Uber', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_venue_cost = fields.Float(string='Venue', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_catering_cost = fields.Float(string='Catering', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_onsite_cost = fields.Float(string='All Onsite Expenses', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_lcp_currency_id = fields.Many2one('res.currency', string='LCP Currency', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_lcp_review = fields.Char(string='LCP Review', compute='_compute_profit_margin_summary', compute_sudo=True)
+    profit_lcp_course_ids = fields.Many2many('training.course', string='Original CRM Training', compute='_compute_profit_margin_summary', compute_sudo=True)
 
-    @api.depends(
-        'invoice_id',
-        'invoice_id.training_course_ids',
-        'invoice_id.training_course_ids.source_training_course_id',
-        'invoice_id.training_course_ids.snapshot_lcp_total_costs',
-        'invoice_id.training_course_ids.snapshot_lcp_profit',
-        'invoice_id.training_course_ids.snapshot_lcp_rate_card',
-        'lead_id',
-        'lead_id.training_course_ids',
-        'lead_id.training_course_ids.lcp_total_costs',
-        'lead_id.training_course_ids.lcp_nilme_profit',
-        'lead_id.training_course_ids.lcp_total_rate_card',
-        'lead_id.training_course_ids.lcp_cost_learning_partner',
-        'lead_id.training_course_ids.lcp_partner_share',
-        'lead_id.training_course_ids.lcp_total_instructor_cost',
-        'lead_id.training_course_ids.lcp_total_logistics',
-        'lead_id.training_course_ids.lcp_ticket_total',
-        'lead_id.training_course_ids.lcp_hotel_total',
-        'lead_id.training_course_ids.lcp_total_per_diem',
-        'lead_id.training_course_ids.lcp_total_uber_estimate',
-        'lead_id.training_course_ids.lcp_venue_cost',
-        'lead_id.training_course_ids.lcp_catering_cost',
-        'lead_id.training_course_ids.lcp_profit_margin',
-    )
+    @api.depends('invoice_id', 'invoice_id.invoice_line_ids', 'lead_id',
+                 'lead_id.training_course_ids', 'lead_id.training_course_ids.price',
+                 'lead_id.training_course_ids.lcp_total_costs',
+                 'lead_id.training_course_ids.lcp_nilme_profit',
+                 'lead_id.training_course_ids.lcp_total_rate_card',
+                 'lead_id.training_course_ids.lcp_all_onsite_expenses')
     def _compute_profit_margin_summary(self):
+        mapping = {
+            'profit_training_value': 'price',
+            'profit_total_costs': 'lcp_total_costs',
+            'profit_nilme_share': 'lcp_nilme_profit',
+            'profit_total_rate_card': 'lcp_total_rate_card',
+            'profit_partner_share': 'lcp_partner_share',
+            'profit_instructor_cost': 'lcp_total_instructor_cost',
+            'profit_logistics_cost': 'lcp_total_logistics',
+            'profit_ticket_cost': 'lcp_ticket_total',
+            'profit_hotel_cost': 'lcp_hotel_total',
+            'profit_per_diem_cost': 'lcp_total_per_diem',
+            'profit_uber_cost': 'lcp_total_uber_estimate',
+            'profit_venue_cost': 'lcp_venue_cost',
+            'profit_catering_cost': 'lcp_catering_cost',
+            'profit_onsite_cost': 'lcp_all_onsite_expenses',
+        }
         for rec in self:
-            invoice_courses = (
-                rec.invoice_id.sudo().training_course_ids
-                if rec.invoice_id else self.env['training.course']
-            )
-            source_courses = invoice_courses.mapped(
-                'source_training_course_id').exists()
-            lead = (
-                rec.lead_id.sudo() if rec.lead_id
-                else rec.invoice_id._nil_get_commission_lead().sudo()
-                if rec.invoice_id else self.env['crm.lead']
-            )
-            courses = (
-                source_courses
-                or (lead.training_course_ids.sudo() if lead else self.env['training.course'])
-                or invoice_courses
-            )
-            partners = sorted(
-                set(courses.mapped('lcp_cost_learning_partner')) - {False, ''}
-            )
-            costs = sum(courses.mapped('lcp_total_costs'))
-            profit = sum(courses.mapped('lcp_nilme_profit'))
-            rate_card = sum(courses.mapped('lcp_total_rate_card'))
-            partner_share = sum(courses.mapped('lcp_partner_share'))
-            instructor = sum(courses.mapped('lcp_total_instructor_cost'))
-            logistics = sum(courses.mapped('lcp_total_logistics'))
-            tickets = sum(courses.mapped('lcp_ticket_total'))
-            hotels = sum(courses.mapped('lcp_hotel_total'))
-            per_diem = sum(courses.mapped('lcp_total_per_diem'))
-            uber = sum(courses.mapped('lcp_total_uber_estimate'))
-            venue = sum(courses.mapped('lcp_venue_cost'))
-            catering = sum(courses.mapped('lcp_catering_cost'))
-            revenue = sum(courses.mapped('price'))
-            margin = (
-                courses.lcp_profit_margin if len(courses) == 1
-                else profit / revenue if revenue else 0.0
-            )
-
-            # Older LCPs stored their final results on the CRM Lead, not
-            # on the related individual training rows.
-            if lead and not costs and lead.lcp_total_costs:
-                costs = lead.lcp_total_costs
-                profit = lead.lcp_nilme_profit
-                margin = lead.lcp_profit_margin
-                partner_share = lead.lcp_partner_share
-                instructor = lead.lcp_total_instructor_cost
-                logistics = lead.lcp_total_logistics
-                tickets = lead.lcp_ticket_total
-                hotels = lead.lcp_hotel_total
-                per_diem = lead.lcp_total_per_diem
-                uber = lead.lcp_total_uber_estimate
-                if not rate_card:
-                    rate_card = lead.lcp_total_rate_card
-                if not partners and lead.lcp_cost_learning_partner:
-                    partners = [lead.lcp_cost_learning_partner]
-
-            # Some invoice snapshots predate LCP cost freezing; avoid
-            # selecting stale zero-cost snapshot values over live LCP.
-            if invoice_courses and not costs:
-                frozen = invoice_courses.filtered(
-                    lambda c: bool(c.snapshot_lcp_total_costs)
-                )
-                if frozen:
-                    costs = sum(frozen.mapped('snapshot_lcp_total_costs'))
-                    profit = sum(frozen.mapped('snapshot_lcp_profit'))
-                    partner_share = sum(frozen.mapped('snapshot_lcp_partner_share'))
-                    logistics = sum(frozen.mapped('snapshot_lcp_logistics'))
-                    frozen_revenue = sum(frozen.mapped('snapshot_lcp_revenue'))
-                    margin = profit / frozen_revenue if frozen_revenue else 0.0
-                    frozen_rate = sum(frozen.mapped('snapshot_lcp_rate_card'))
-                    if frozen_rate:
-                        rate_card = frozen_rate
-                    frozen_partners = sorted(
-                        set(frozen.mapped('snapshot_lcp_learning_partner')) - {False, ''}
-                    )
-                    if frozen_partners:
-                        partners = frozen_partners
-
-            # Read old cost.details results only if no populated per-training
-            # or lead-level LCP values exist. Never recompute their formulas.
-            if lead and not costs and lead.cost_details_ids:
-                old = lead.sudo().cost_details_ids.filtered(
-                    lambda d: bool(d.margin1)
-                )[:1]
-                if old:
-                    costs = old.margin1
-                    profit = old.nilme_share
-                    margin = old.margin
-                    partner_share = old.training_vendor
-                    instructor = old.ins_time
-                    logistics = old.total_price_all
-                    if old.learning_partner:
-                        partners = [old.learning_partner]
-
-            rec.profit_learning_partner = ', '.join(partners)
-            rec.profit_total_costs = costs
-            rec.profit_nilme_share = profit
-            rec.profit_margin_pct = margin
-            rec.profit_total_rate_card = rate_card
-            rec.profit_partner_share = partner_share
-            rec.profit_instructor_cost = instructor
-            rec.profit_logistics_cost = logistics
-            rec.profit_ticket_cost = tickets
-            rec.profit_hotel_cost = hotels
-            rec.profit_per_diem_cost = per_diem
-            rec.profit_uber_cost = uber
-            rec.profit_venue_cost = venue
-            rec.profit_catering_cost = catering
+            if rec.invoice_id:
+                courses, reason = rec.invoice_id._nil_commission_lcp_courses()
+            else:
+                courses = rec.lead_id.sudo().training_course_ids
+                reason = False if courses else _('No original CRM training LCP.')
+            currencies = courses.mapped('lcp_currency_id')
+            if courses and (len(currencies) != 1 or any(not c.lcp_currency_id for c in courses)):
+                reason = _('LCP currencies are missing or different; review required.')
+            if courses and any(c.price <= 0 for c in courses):
+                reason = _('Training value is missing in the original LCP.')
+            rec.profit_lcp_course_ids = courses
+            rec.profit_lcp_review = reason
+            rec.profit_lcp_currency_id = currencies[:1] if len(currencies) == 1 else False
+            valid = courses if not reason else courses.browse()
+            rec.profit_learning_partner = ', '.join(sorted(set(valid.mapped('lcp_cost_learning_partner')) - {False, ''}))
+            for target, source in mapping.items():
+                rows = valid
+                if source in ('lcp_venue_cost', 'lcp_catering_cost'):
+                    rows = valid.filtered(lambda c: c.location != 'Online')
+                rec[target] = sum(rows.mapped(source))
+            rec.profit_margin_pct = (
+                rec.profit_nilme_share / rec.profit_training_value
+                if rec.profit_training_value else 0.0)

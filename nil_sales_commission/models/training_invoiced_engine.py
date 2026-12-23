@@ -17,11 +17,12 @@ def commission_rate(margin, lower_margin, upper_margin, lower_rate, middle_rate,
     return lower_rate
 
 
-def allocate_rate_card(invoiced_usd, contract_usd, rate_card_usd, already_allocated_usd):
+def allocate_rate_card(invoiced_usd, contract_usd, rate_card_usd, already_allocated_usd, *, full_quantity=False, refund_factor=1.0):
     """Allocate only the newly billed portion, never more than the card."""
     if contract_usd <= 0 or rate_card_usd <= 0:
         return None
-    fraction = max(invoiced_usd, 0.0) / contract_usd
+    fraction = (max(min(refund_factor, 1.0), 0.0) if full_quantity
+                else max(invoiced_usd, 0.0) / contract_usd)
     remaining = max(rate_card_usd - max(already_allocated_usd, 0.0), 0.0)
     return min(rate_card_usd * fraction, remaining)
 

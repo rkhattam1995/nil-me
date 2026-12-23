@@ -25,6 +25,15 @@ class TrainingCommissionPolicy(models.Model):
     active = fields.Boolean(default=True)
     salesperson_id = fields.Many2one('res.users', required=True)
     company_ids = fields.Many2many('res.company', required=True, string='Companies')
+    invoiced_stage_ids = fields.Many2many(
+        'crm.stage', string='Invoiced Stages',
+        default=lambda self: self.env['crm.stage'].search([('name', '=ilike', 'Invoiced')]),
+        help='Only leads in these CRM stages enter the Invoiced calculation.',
+    )
+    excluded_tag_ids = fields.Many2many(
+        'crm.tag', string='Excluded CRM Tags',
+        help='Exclude special-project tags from ordinary training.',
+    )
     excluded_lead_ids = fields.Many2many(
         'crm.lead', 'nil_training_commission_policy_excluded_lead_rel',
         'policy_id', 'lead_id', string='Excluded Projects',
@@ -56,7 +65,7 @@ class TrainingCommissionPolicy(models.Model):
     middle_rate = fields.Float(required=True, string='Middle Band Commission (%)')
     upper_rate = fields.Float(required=True, string='Upper Band Commission (%)')
 
-    @api.constrains('date_from', 'date_to', 'threshold_usd', 'target_usd',
+    @api.constrains('date_from', 'date_to', 'threshold_usd', 'target_usd', 'salesperson_id', 'active',
                     'lower_margin', 'upper_margin', 'lower_rate', 'middle_rate',
                     'upper_rate', 'currency_id', 'company_ids')
     def _check_policy(self):
@@ -64,6 +73,13 @@ class TrainingCommissionPolicy(models.Model):
         for policy in self:
             if not policy.company_ids or policy.currency_id != usd:
                 raise ValidationError(_('Select companies and use USD for this policy.'))
+            if policy.active and self.search_count([
+                ('id', '!=', policy.id), ('active', '=', True),
+                ('salesperson_id', '=', policy.salesperson_id.id),
+                ('company_ids', 'in', policy.company_ids.ids),
+                ('date_from', '<=', policy.date_to), ('date_to', '>=', policy.date_from),
+            ]):
+                raise ValidationError(_('Overlapping active policies for this salesperson and companies are not allowed.'))
             if policy.date_to < policy.date_from:
                 raise ValidationError(_('The end date must not precede the start date.'))
             if policy.threshold_usd < 0 or policy.target_usd < 0:
@@ -124,19 +140,16 @@ class TrainingCommissionPreview(models.TransientModel):
 
     @api.model
     def _root(self, course):
-        return course.source_training_course_id or course
+        return course._nil_commission_crm_root()
 
     @api.model
     def _sale_course(self, line, courses):
         if line.is_downpayment:
-            return self.env['training.course'].sudo()
+            return courses.browse()
         if line.nil_sync_training_id:
-            return self._root(line.nil_sync_training_id)
+            return line.nil_sync_training_id._nil_commission_match_root(courses)
         matches = courses.filtered(lambda course: course.training_id == line.product_id)
-        roots = self.env['training.course'].sudo()
-        for course in matches:
-            roots |= self._root(course)
-        return roots if len(roots) == 1 else self.env['training.course'].sudo()
+        return matches if len(matches) == 1 else courses.browse()
 
     @api.model
     def _commercial_lines(self, move):
@@ -144,106 +157,78 @@ class TrainingCommissionPreview(models.TransientModel):
             lambda line: line.display_type in (False, 'product') and abs(line.price_subtotal) > 1e-8
         )
 
-    def _course_data(self, inv, orders, snapshots, course):
-        """Use the posted snapshot when present; fall back to original LCP."""
-        root = self._root(course)
-        snapshot = snapshots.filtered(lambda c: self._root(c) == root)[:1]
-        course = snapshot or course
-        lead = root.lead_id or course.lead_id
-        if not lead and len(orders) == 1:
-            lead = orders.opportunity_id
-        currency = lead.currency_id if lead else root.lcp_currency_id
-
-        known_snapshot = bool(
-            snapshot and snapshot.snapshot_lcp_revenue > 0.0
-            and (snapshot.snapshot_lcp_total_costs or snapshot.snapshot_lcp_profit)
-        )
-        revenue = (snapshot.snapshot_lcp_revenue if known_snapshot else root.price)
-        cost = (snapshot.snapshot_lcp_total_costs if known_snapshot else root.lcp_total_costs)
-        profit = (snapshot.snapshot_lcp_profit if known_snapshot else root.lcp_nilme_profit)
-        margin = (profit / revenue * 100.0) if revenue > 0.0 and (cost or profit) else None
-        card = (
-            (snapshot.snapshot_lcp_rate_card if snapshot else 0.0)
-            or root.lcp_total_rate_card
-            or (root.lcp_rate_card_per_seat * max(root.no_of_student, 0))
-        )
+    def _course_data(self, inv, orders, candidates, course):
+        """Use live, original CRM LCP exclusively; never stale snapshots."""
+        currency = course.lcp_currency_id
+        revenue = course.price
+        margin = course.lcp_profit_margin * 100.0 if revenue > 0 else None
+        # Unassigned costs mean the per-training LCP is not complete.
+        if course.lcp_unassigned_logistics_count:
+            margin = None
+        if not course.lcp_cost_learning_partner:
+            margin = None
+        card = course.lcp_total_rate_card
         planned_usd = 0.0
-        found_terms = False
+        terms = self.env['sale.order.line'].sudo()
         for order in orders:
             for line in order.order_line.filtered(
                 lambda row: row.display_type in (False, 'product') and not row.is_downpayment
             ):
-                if self._sale_course(line, order.training_course_ids) == root:
-                    found_terms = True
+                if self._sale_course(line, candidates) == course:
+                    terms |= line
                     val = self._usd(line.price_subtotal, order.currency_id, inv.company_id, inv.invoice_date)
                     if val is None:
                         return None
                     planned_usd += val
-        if not found_terms:
-            planned_usd = self._usd(
-                (snapshot.snapshot_lcp_revenue if snapshot and snapshot.snapshot_lcp_revenue else root.price),
-                currency, inv.company_id, inv.invoice_date,
-            )
+        if not terms:
+            planned_usd = self._usd(revenue, currency, inv.company_id, inv.invoice_date)
+        # For a single undisputed, full-quantity contract line, use the
+        # full card even when the posted invoice is rounded differently.
+        full_quantity = False
+        if len(terms) == 1 and len(orders) == 1 and not orders.order_line.filtered('is_downpayment'):
+            line = terms[0]
+            billed = self._commercial_lines(inv).filtered(lambda l: l.sale_line_ids == line)
+            if (billed and line.product_uom_qty > 0
+                    and all(l.product_uom_id == line.product_uom for l in billed)):
+                full_quantity = abs(sum(billed.mapped('quantity')) - line.product_uom_qty) < 1e-8
         return {
-            'method': course.payment_method or root.payment_method,
+            'method': course.payment_method,
             'margin': margin,
             'card_usd': self._usd(card, currency, inv.company_id, inv.invoice_date),
             'contract_usd': planned_usd,
+            'full_quantity': full_quantity,
         }
 
     @api.model
     def _identified_courses(self, inv):
-        orders = inv._nil_get_commission_sale_orders()
-        courses = inv.training_course_ids or orders.mapped('training_course_ids')
-        if not courses and len(orders) == 1 and orders.opportunity_id:
-            courses = orders.opportunity_id.training_course_ids
-        return orders, courses
+        orders, candidates, leads = inv._nil_commission_lcp_candidates()
+        return orders, candidates
 
     def _invoice_allocations(self, inv):
-        """Return identified training amounts, or a reason requiring manual review.
-
-        Exact sale-line links take priority. Down payments are distributed
-        by contract share only for an unambiguous pure-training order.
-        Mixed PS/training and unresolved multi-course invoices are reported
-        for review rather than counting non-training revenue.
-        """
-        orders, courses = self._identified_courses(inv)
-        snapshots = inv.training_course_ids
-        if not courses:
-            if inv.pro_service_ids or orders.mapped('pro_service_ids'):
-                return None, None  # identified non-training invoice
-            return None, _('No linked training details; invoice classification requires review.')
+        orders, candidates, leads = inv._nil_commission_lcp_candidates()
         if inv.pro_service_ids or orders.mapped('pro_service_ids'):
-            return None, _('Mixed Training / Professional Services invoice.')
-        roots = self.env['training.course'].sudo()
-        for course in courses:
-            roots |= self._root(course)
+            return ((None, _('Mixed Training / Professional Services invoice.'))
+                    if candidates else (None, None))
+        courses, reason = inv._nil_commission_lcp_courses()
+        if reason:
+            return None, reason
         course_data = {}
-        for root in roots:
-            found = courses.filtered(lambda c: self._root(c) == root)[:1]
-            if (found.payment_method == 'clc' and not orders
-                    and not root.lead_id and not found.source_training_course_id):
-                return None, _('CLC invoice has no original training or sales-order link.')
-            data = self._course_data(inv, orders, snapshots, found)
+        for course in courses:
+            data = self._course_data(inv, orders, candidates, course)
             if data is None:
                 return None, _('Missing contract currency information.')
-            course_data[root.id] = data
+            course_data[course.id] = data
 
         amounts = defaultdict(float)
-        lines = self._commercial_lines(inv)
-        for line in lines:
+        for line in self._commercial_lines(inv):
             amount = self._usd(line.price_subtotal, inv.currency_id, inv.company_id, inv.invoice_date)
             if amount is None:
                 return None, _('Missing invoice currency.')
-            sale_lines = line.sale_line_ids
-            linked = self.env['training.course'].sudo()
-            for sale_line in sale_lines:
-                linked |= self._sale_course(sale_line, sale_line.order_id.training_course_ids)
-            if len(linked) == 1 and linked.id in course_data:
+            linked = inv._nil_commission_lcp_line(line, candidates)
+            if linked and linked.id in course_data:
                 amounts[linked.id] += amount
                 continue
-            if linked:
-                return None, _('Invoice line is linked to multiple or unmatched training records.')
+            sale_lines = line.sale_line_ids
             if sale_lines and all(sale_lines.mapped('is_downpayment')) and len(orders) == 1:
                 weights = {key: max(data['contract_usd'] or 0.0, 0.0)
                            for key, data in course_data.items()}
@@ -253,25 +238,13 @@ class TrainingCommissionPreview(models.TransientModel):
                 for key, weight in weights.items():
                     amounts[key] += amount * weight / total
                 continue
-            # Legacy links: only a unique product match, or a single
-            # pure-training contract with no conflicting sale line.
-            candidates = courses.filtered(lambda c: c.training_id == line.product_id)
-            product_roots = self.env['training.course'].sudo()
-            for candidate in candidates:
-                product_roots |= self._root(candidate)
-            if len(product_roots) == 1:
-                amounts[product_roots.id] += amount
-            elif not sale_lines and len(roots) == 1 and len(lines) == 1:
-                amounts[roots.id] += amount
-            else:
-                return None, _('Invoice line cannot be attributed to exactly one training.')
+            return None, _('Invoice line cannot be attributed to exactly one training.')
 
         invoiced = self._usd(inv.amount_untaxed, inv.currency_id, inv.company_id, inv.invoice_date)
         if invoiced is None or abs(sum(amounts.values()) - invoiced) > 0.05:
             return None, _('Training allocation does not reconcile with untaxed invoice total.')
         if any(amount < -0.01 for amount in amounts.values()):
             return None, _('Negative portion requires review (down payment or adjustment).')
-
         return [(key, max(amount, 0.0), course_data[key]) for key, amount in amounts.items()], None
 
     def _refund_factor(self, invoice, duplicate_ids, as_of):
@@ -300,7 +273,7 @@ class TrainingCommissionPreview(models.TransientModel):
             return None
         return net_refund_factor(invoiced, credited)
 
-    def action_refresh(self):
+    def _calculate_invoiced_values(self):
         self.ensure_one()
         if not self.env.user.has_group('nil_sales_commission.group_nil_commission_manager'):
             raise AccessError(_('Commission Manager access is required.'))
@@ -339,28 +312,35 @@ class TrainingCommissionPreview(models.TransientModel):
         blocked_card = set()
         prepared = []
         duplicate_count = 0
+        stages = policy.invoiced_stage_ids.sudo() or self.env['crm.stage'].sudo().search([
+            ('name', '=ilike', 'Invoiced')])
         for group in groups.values():
             selected = group.filtered(lambda move: (
-                move.invoice_user_id == policy.salesperson_id
+                move._nil_get_deal_salesperson() == policy.salesperson_id
                 and not move.exclude_from_commission
                 and move.id not in policy.excluded_invoice_ids.ids
             ))
             invoice = selected[:1] or group[0]
-            orders, candidates = self._identified_courses(invoice)
-            leads = orders.mapped('opportunity_id') | candidates.mapped('lead_id')
-            leads |= candidates.mapped('source_training_course_id.lead_id')
-            excluded_project = bool(leads & policy.excluded_lead_ids.sudo())
-            in_period = bool(selected and not excluded_project
+            orders, candidates, leads = invoice._nil_commission_lcp_candidates()
+            excluded_project = bool(
+                leads & policy.excluded_lead_ids.sudo()
+                or leads.mapped('tag_ids') & policy.excluded_tag_ids.sudo()
+            )
+            # Only the configured Invoiced CRM stage, not Completed.
+            stage_eligible = bool(leads and all(lead.stage_id in stages for lead in leads))
+            in_period = bool(selected and not excluded_project and (stage_eligible or not leads)
                              and invoice.invoice_date >= policy.date_from)
             allocations, reason = self._invoice_allocations(invoice)
             if allocations is None and not reason:
                 continue
+            if in_period and not leads:
+                reason = _('No CRM lead or Invoiced stage could be verified.')
             if in_period:
                 duplicate_count += len(group) - 1
             # Legacy duplicate accounting documents with conflicting totals
             # cannot be silently treated as a reliable invoice.
             if any(abs(other.amount_untaxed - invoice.amount_untaxed) > 0.01
-                   or other.invoice_user_id != invoice.invoice_user_id
+                   or other._nil_get_deal_salesperson() != invoice._nil_get_deal_salesperson()
                    or other.exclude_from_commission != invoice.exclude_from_commission
                    for other in group):
                 reason = _('Duplicate invoice identity with conflicting amounts, owner or exclusion.')
@@ -375,8 +355,7 @@ class TrainingCommissionPreview(models.TransientModel):
             # An unresolved historical allocation may already have consumed
             # this card. Block later automatic CLC estimates for that source.
             candidate_cards = {
-                self._root(course).id for course in candidates
-                if (course.payment_method or self._root(course).payment_method) == 'clc'
+                course.id for course in candidates if course.payment_method == 'clc'
             }
             if not reason and allocations:
                 for key, amount, data in allocations:
@@ -387,9 +366,11 @@ class TrainingCommissionPreview(models.TransientModel):
                         if key in blocked_card:
                             reason = _('An earlier invoice sharing this CLC card requires review.')
                             break
-                        portion = allocate_rate_card(net_amount,
-                            data['contract_usd'] or 0.0, data['card_usd'] or 0.0,
-                            used_card[key])
+                        contract = data['contract_usd'] or 0.0
+                        card = data['card_usd'] or 0.0
+                        portion = allocate_rate_card(
+                            net_amount, contract, card, used_card[key],
+                            full_quantity=data['full_quantity'], refund_factor=factor)
                         if portion is None:
                             reason = _('CLC Rate Card or invoiced contract basis is missing.')
                             break
@@ -429,7 +410,7 @@ class TrainingCommissionPreview(models.TransientModel):
         total_basis = sum(row['basis'] for row in prepared)
         running_basis = 0.0
         total_commission = 0.0
-        commands = [Command.clear()]
+        rows = []
         review = 0
         for row in prepared:
             invoice = row['invoice']
@@ -444,23 +425,29 @@ class TrainingCommissionPreview(models.TransientModel):
             if reason:
                 review += 1
             total_commission += commission
-            commands.append(Command.create({
+            rows.append({
                 'invoice_id': invoice.id, 'company_id': invoice.company_id.id,
                 'invoice_date': invoice.invoice_date,
                 'basis_usd': basis, 'cumulative_usd': running_basis,
                 'margin_pct': row['margin'],
-                'commission_rate': commission / basis * 100.0 if basis else 0.0,
+                'commission_rate': row['potential'] / basis * 100.0 if basis and eligible and not reason else 0.0,
                 'commission_usd': commission,
                 'status': ('review' if reason else 'eligible' if eligible else 'below'),
                 'notes': reason or '',
-            }))
-        self.write({
-            'line_ids': commands, 'total_basis_usd': total_basis,
+            })
+        return rows, {
+            'total_basis_usd': total_basis,
             'total_commission_usd': total_commission,
             'threshold_reached': threshold_eligible(total_basis, total_basis, policy.threshold_usd),
             'review_count': review, 'duplicate_count': duplicate_count,
             'unlinked_credit_count': unmatched_credits,
-        })
+        }
+
+    def action_refresh(self):
+        self.ensure_one()
+        rows, totals = self._calculate_invoiced_values()
+        self.write(dict(totals, line_ids=[Command.clear()] + [Command.create(row) for row in rows]))
+        policy = self.policy_id
         return {
             'type': 'ir.actions.act_window',
             'name': _('Invoiced Training Commission'),

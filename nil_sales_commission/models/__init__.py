@@ -4,3 +4,5 @@ from . import account_move
 from . import invoice_commission_fix
 from . import profitability_snapshot_fix
 from . import training_invoiced_policy
+
+from . import invoiced_ledger

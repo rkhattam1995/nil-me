@@ -29,28 +29,15 @@
 
                 <field name="customer_id"/>
 
-                <field name="currency_id"
-                       string="Currency"/>
-
-                <field name="training_value"
-                       string="Total Rate Card"
-                       sum="Total Rate Card"/>
-
-                <field name="commission_rate"/>
-
-                <field name="commission_amount"
-                       sum="Total Commission"/>
-
-                <field name="commission_paid_amount"
-                       string="Paid"
-                       readonly="1"
-                       sum="Total Paid"/>
-
-                <field name="commission_unpaid_amount"
-                       string="Unpaid"
-                       readonly="1"
-                       sum="Total Unpaid"/>
-
+                <field name="invoiced_currency_id" string="Currency"/>
+                <field name="invoiced_basis"/>
+                <field name="invoiced_rate"/>
+                <field name="invoiced_amount"/>
+                <field name="invoiced_status"/>
+                <field name="invoiced_cumulative" optional="hide"/>
+                <field name="invoiced_notes" optional="hide"/>
+                <field name="currency_id" optional="hide"/>
+                <field name="commission_paid_amount" string="Paid (historical)" optional="hide"/>
                 <field name="state"
                        widget="badge"
                        decoration-warning="state == 'draft'"
@@ -91,7 +78,7 @@
                             type="object"
                             string="Approve"
                             class="oe_highlight"
-                            invisible="state != 'draft'"/>
+                            invisible="state != 'draft' or invoiced_policy_id"/>
 
                     <button name="action_exclude"
                             type="object"
@@ -107,13 +94,14 @@
                             type="object"
                             string="Mark Paid"
                             class="oe_highlight"
-                            invisible="state != 'pending'"/>
+                            invisible="state != 'pending' or invoiced_policy_id"/>
 
                     <button name="action_open_move"
                             type="object"
                             string="Journal Entry"
                             invisible="not move_id"/>
 
+                    <field name="invoiced_policy_id" invisible="1"/>
                     <field name="state"
                            widget="statusbar"
                            statusbar_visible="draft,pending,paid,excluded"/>
@@ -167,23 +155,22 @@
                                    string="Commission For"
                                    readonly="state == 'paid' or auto_key in ('ruba', 'salesperson')"/>
 
-                            <field name="commission_rate"
+                            <field name="commission_rate" invisible="invoiced_policy_id"
                                    readonly="state == 'paid' or auto_key == 'salesperson'"/>
-
-                            <field name="currency_id"
+                            <field name="currency_id" invisible="invoiced_policy_id"
                                    readonly="state == 'paid'"/>
-
-                            <field name="training_value"
-                                   string="Total Rate Card"
-                                   readonly="state == 'paid'"/>
-
-                            <field name="commission_amount"
-                                   readonly="1"/>
-
-                            <field name="commission_amount_aed"
-                                   string="Commission Amount AED (3.6725)"
-                                   readonly="1"/>
-
+                            <field name="training_value" invisible="invoiced_policy_id"
+                                   string="Legacy Total Rate Card" readonly="state == 'paid'"/>
+                            <field name="commission_amount" invisible="invoiced_policy_id" readonly="1"/>
+                            <field name="commission_amount_aed" invisible="invoiced_policy_id"
+                                   string="Commission Amount AED (3.6725)" readonly="1"/>
+                            <field name="invoiced_currency_id" invisible="not invoiced_policy_id"/>
+                            <field name="invoiced_basis" invisible="not invoiced_policy_id"/>
+                            <field name="invoiced_cumulative" invisible="not invoiced_policy_id"/>
+                            <field name="invoiced_rate" invisible="not invoiced_policy_id"/>
+                            <field name="invoiced_amount" invisible="not invoiced_policy_id" string="Invoiced Commission (Estimate)"/>
+                            <field name="invoiced_status" invisible="not invoiced_policy_id"/>
+                            <field name="invoiced_notes" invisible="not invoiced_policy_id or not invoiced_notes"/>
                         </group>
 
                     </group>
@@ -191,8 +178,14 @@
                     <separator string="Profit Margin"
                                invisible="not lead_id and not invoice_id"/>
 
+                    <group invisible="not lead_id and not invoice_id">
+                        <field name="profit_lcp_course_ids" widget="many2many_tags"/>
+                        <field name="profit_lcp_currency_id"/>
+                        <field name="profit_lcp_review" invisible="not profit_lcp_review"/>
+                        <field name="profit_training_value" invisible="profit_lcp_review"/>
+                    </group>
                     <div class="d-flex flex-wrap gap-2 w-100 mt-2 mb-3"
-                         invisible="not lead_id and not invoice_id"
+                         invisible="(not lead_id and not invoice_id) or profit_lcp_review"
                          style="width: 100%;">
 
                         <div class="border rounded p-2 bg-light"
@@ -222,7 +215,7 @@
                         <div class="border rounded p-2 bg-light"
                              style="flex: 0 1 180px; min-width: 180px; max-width: 210px;">
                             <div class="text-muted fw-bold mb-1">
-                                NIL ME Share $
+                                NIL ME Share
                             </div>
                             <div class="fs-5 fw-bold">
                                 <field name="profit_nilme_share"
@@ -247,12 +240,13 @@
                     </div>
 
                     <group string="LCP Cost Breakdown"
-                           invisible="not lead_id and not invoice_id">
+                           invisible="(not lead_id and not invoice_id) or profit_lcp_review">
                         <group>
                             <field name="profit_total_rate_card" readonly="1"/>
                             <field name="profit_instructor_cost" readonly="1"/>
                             <field name="profit_partner_share" readonly="1"/>
                             <field name="profit_logistics_cost" readonly="1"/>
+                            <field name="profit_onsite_cost" readonly="1"/>
                             <field name="profit_total_costs" readonly="1"/>
                         </group>
                         <group>
@@ -379,7 +373,7 @@
         <field name="model">nil.sales.commission</field>
         <field name="arch" type="xml">
 
-            <pivot string="Commission Analysis">
+            <pivot string="Legacy / Paid Commission Analysis">
                 <field name="salesperson_id"
                        type="row"/>
                 <field name="commission_date"
@@ -452,3 +446,4 @@
               groups="nil_sales_commission.group_nil_commission_manager"/>
 
 </odoo>
+
