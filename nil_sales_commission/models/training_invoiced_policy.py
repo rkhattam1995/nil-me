@@ -108,7 +108,7 @@ class TrainingCommissionPolicy(models.Model):
             ('state', 'not in', ['excluded', 'cancelled']),
         ], order='id')
         canonical = set()
-        cache = {'_formula': 'lcp_rate_card_v1'}
+        cache = {'_formula': 'lcp_rate_card_v2'}
         for ledger in ledger_rows:
             key = Preview._key(ledger.invoice_id)
             if key in canonical:
@@ -232,29 +232,22 @@ class TrainingCommissionPreview(models.TransientModel):
         currency = course.lcp_currency_id
         revenue = course.price
         margin = course.lcp_profit_margin * 100.0 if revenue > 0 else None
-        # Completed deals use the original CRM training price minus the
-        # linked Koenig PO training order lines, not the invoice amount.
+        # Completed deals: margin is the CRM training price minus the
+        # PO (or Sales Order) amount, for the lead as a whole.
         lead = course.lead_id
+        info = False
         if lead and (lead.stage_id.name or '').strip().lower() == 'completed':
-            pos = self.env['purchase.order'].sudo().search([
-                ('crm_lead_id', '=', lead.id), ('state', '!=', 'cancel'),
-                ('is_training_order', '=', True)])
-            pos = pos.filtered(
-                lambda po: (po.partner_id.name or '').strip().lower() == 'koenig')
-            if len(pos) != 1 or not currency or revenue <= 0:
-                margin = None
-            else:
-                po = pos[0]
-                lines = po.order_line.filtered(
-                    lambda line: line.display_type in (False, 'product'))
-                # A multi-course lead needs a reliable line-to-course match.
-                if len(lead.training_course_ids) != 1 or not lines:
-                    margin = None
-                else:
-                    cost = po.currency_id._convert(
-                        sum(lines.mapped('price_subtotal')), currency,
-                        inv.company_id, inv.invoice_date, round=False)
-                    margin = (revenue - cost) / revenue * 100.0
+            margin = None
+            courses = lead.training_course_ids
+            price = sum(courses.mapped('price'))
+            if (currency and price > 0
+                    and len(courses.mapped('lcp_currency_id')) == 1
+                    and all(c.price > 0 and c.lcp_currency_id for c in courses)):
+                cost, source = lead._nil_completed_order_cost(currency)
+                if cost is not None:
+                    margin = (price - cost) / price * 100.0
+                    if source == 'so':
+                        info = _('No PO found: margin calculated from the Sales Order amount.')
         # Unassigned costs mean the per-training LCP is not complete.
         if (not lead or (lead.stage_id.name or '').strip().lower() != 'completed'):
             if course.lcp_unassigned_logistics_count:
@@ -294,6 +287,7 @@ class TrainingCommissionPreview(models.TransientModel):
         return {
             'method': course.payment_method,
             'margin': margin,
+            'info': info,
             'card_usd': self._usd(card, currency, inv.company_id, inv.invoice_date),
             'contract_usd': planned_usd,
             'full_quantity': full_quantity,
@@ -459,6 +453,7 @@ class TrainingCommissionPreview(models.TransientModel):
 
             basis, potential, margins = 0.0, 0.0, []
             details = []
+            info = False
             # An unresolved historical allocation may already have consumed
             # this card. Block later automatic Rate Card estimates for that source.
             candidate_cards = {
@@ -497,6 +492,7 @@ class TrainingCommissionPreview(models.TransientModel):
                         if rate is None:
                             reason = _('Training margin is unavailable; basis is identified only.')
                             continue
+                        info = info or data['info']
                         margins.append((portion, data['margin']))
                         potential += portion * rate / 100.0
             elif reason:
@@ -509,7 +505,7 @@ class TrainingCommissionPreview(models.TransientModel):
                 'potential': potential, 'margin': (
                     sum(amount * margin for amount, margin in margins) / basis
                     if basis > 0 and not reason else 0.0),
-                'reason': reason,
+                'reason': reason, 'info': info,
             })
 
         total_basis = sum(row['basis'] for row in prepared if row['show'])
@@ -545,7 +541,7 @@ class TrainingCommissionPreview(models.TransientModel):
                 'payment_threshold_met': eligible,
                 'commission_usd': commission,
                 'status': ('review' if reason else 'eligible' if eligible else 'below'),
-                'notes': reason or '',
+                'notes': reason or row['info'] or '',
             })
         return rows, {
             'total_basis_usd': total_basis,

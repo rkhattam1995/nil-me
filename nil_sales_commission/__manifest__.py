@@ -1,6 +1,6 @@
 {
     'name': 'NIL Sales Commission',
-    'version': '17.0.2.1.12',
+    'version': '17.0.2.1.13',
     'category': 'CRM',
     'summary': 'Invoice-based sales commission ledger',
     'description': """

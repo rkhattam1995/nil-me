@@ -361,6 +361,9 @@
                         string="Excluded"
                         domain="[('state', '=', 'excluded')]"/>
 
+<filter name="completed_leads"
+        string="Completed Leads"
+        domain="[('lead_id.stage_id.name', '=ilike', 'Completed')]"/>
 <filter name="fixed_sales"
                         string="Loudy / Baraa Fixed"
                         domain="[('auto_key', '=', 'salesperson')]"/>
