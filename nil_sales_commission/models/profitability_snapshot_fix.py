@@ -175,11 +175,13 @@ class SalesCommission(models.Model):
     def _nil_completed_koenig_cost(self, lead):
         """Use one explicitly linked Koenig order, never an invoice amount."""
         self.ensure_one()
+        company = lead.company_id or self.env.company
         Purchase = self.env['purchase.order'].sudo()
         orders = Purchase.search([('crm_lead_id', '=', lead.id)])
         koenig = orders.filtered(
-            lambda po: 'koenig' in (po.partner_id.name or '').lower()
-            and po.state != 'cancel')
+            lambda po: po.state != 'cancel'
+            and po.is_training_order
+            and (po.partner_id.name or '').strip().lower() == 'koenig')
         if len(koenig) > 1:
             return None, _('Multiple Koenig purchase orders; review required.')
         if len(koenig) == 1:
@@ -189,24 +191,11 @@ class SalesCommission(models.Model):
                 return None, _('Koenig PO has no order lines.')
             amount = sum(lines.mapped('price_subtotal'))
             return koenig.currency_id._convert(
-                amount, lead.company_id.currency_id,
-                lead.company_id, koenig.date_order.date(), round=False), False
-        # Sales order fallback only when it is explicitly for Koenig.
-        sales = self.env['sale.order'].sudo().search([
-            ('opportunity_id', '=', lead.id), ('state', '!=', 'cancel')])
-        sales = sales.filtered(
-            lambda so: 'koenig' in (so.partner_id.name or '').lower())
-        if len(sales) != 1:
-            return None, _('No unique linked Koenig PO or Sales Order.')
-        lines = sales.order_line.filtered(
-            lambda line: line.display_type in (False, 'product')
-            and not line.is_downpayment)
-        if not lines:
-            return None, _('Koenig Sales Order has no training lines.')
-        amount = sum(lines.mapped('price_subtotal'))
-        return sales.currency_id._convert(
-            amount, lead.company_id.currency_id,
-            lead.company_id, sales.date_order.date(), round=False), False
+                amount, company.currency_id,
+                company, fields.Date.to_date(koenig.date_order), round=False), False
+        # A customer Sales Order is not evidence of Koenig vendor cost.
+        # Never substitute the customer's sales price for a supplier price.
+        return None, _('No linked Koenig PO with verifiable training cost; review required.')
 
     @api.depends('invoice_id', 'invoice_id.invoice_line_ids', 'lead_id',
                  'lead_id.training_course_ids', 'lead_id.training_course_ids.price',
@@ -261,15 +250,18 @@ class SalesCommission(models.Model):
                 cost, cost_review = rec._nil_completed_koenig_cost(lead)
                 if cost_review:
                     rec.profit_lcp_review = cost_review
+                    rec.profit_total_costs = 0.0
+                    rec.profit_nilme_share = 0.0
                     rec.profit_margin_pct = 0.0
                     continue
                 # Convert the CRM training value to the lead company currency.
                 training = sum(courses.mapped('price'))
                 currency = currencies[:1]
-                if currency and currency != lead.company_id.currency_id:
+                company = lead.company_id or self.env.company
+                if currency and currency != company.currency_id:
                     training = currency._convert(
-                        training, lead.company_id.currency_id,
-                        lead.company_id, fields.Date.context_today(rec), round=False)
+                        training, company.currency_id,
+                        company, fields.Date.context_today(rec), round=False)
                 rec.profit_training_value = training
                 rec.profit_total_costs = cost
                 rec.profit_nilme_share = training - cost
