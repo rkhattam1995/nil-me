@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_completed_commission_tree" model="ir.ui.view">
+        <field name="name">crm.lead.completed.commission.tree</field>
+        <field name="model">crm.lead</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <tree string="Completed Commission" create="0" delete="0">
+                <field name="name"/>
+                <field name="partner_id"/>
+                <field name="user_id"/>
+                <field name="company_id" optional="show"/>
+                <field name="date_closed" optional="show"/>
+                <field name="nil_done_currency_id" column_invisible="1"/>
+                <field name="nil_done_price" sum="Price"/>
+                <field name="nil_done_cost" sum="Cost"/>
+                <field name="nil_done_cost_source"/>
+                <field name="nil_done_margin"/>
+                <field name="nil_done_card" sum="Rate Card"/>
+                <field name="nil_done_rate"/>
+                <field name="nil_done_amount" sum="Commission"/>
+                <field name="nil_done_note"/>
+            </tree>
+        </field>
+    </record>
+    <record id="action_completed_commission" model="ir.actions.act_window">
+        <field name="name">Completed Commission</field>
+        <field name="res_model">crm.lead</field>
+        <field name="view_mode">tree,form</field>
+        <field name="domain">[('stage_id.name', '=ilike', 'Completed')]</field>
+        <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'tree', 'view_id': ref('view_completed_commission_tree')})]"/>
+        <field name="limit">500</field>
+    </record>
+    <menuitem id="menu_completed_commission" name="Completed Commission"
+              parent="nil_sales_commission.menu_nil_commission_root"
+              action="action_completed_commission" sequence="2"
+              groups="nil_sales_commission.group_nil_commission_manager"/>
+</odoo>

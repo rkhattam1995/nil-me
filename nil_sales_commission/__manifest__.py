@@ -1,6 +1,6 @@
 {
     'name': 'NIL Sales Commission',
-    'version': '17.0.2.1.13',
+    'version': '17.0.2.1.14',
     'category': 'CRM',
     'summary': 'Invoice-based sales commission ledger',
     'description': """
@@ -34,6 +34,7 @@ NIL Sales Commission
         'views/sales_commission_views.xml',
         'views/crm_lead_views.xml',
         'views/training_invoiced_policy_views.xml',
+        'views/completed_commission_views.xml',
     ],
     'installable': True,
     'application': False,
