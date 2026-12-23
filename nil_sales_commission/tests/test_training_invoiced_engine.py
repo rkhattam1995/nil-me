@@ -62,6 +62,17 @@ class TestTrainingInvoicedEngine(unittest.TestCase):
                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
         self.assertFalse(forbidden & calls)
 
+    def test_retroactive_threshold_uses_period_total_for_every_invoice(self):
+        amounts = [200, 400, 100]
+        total = sum(amounts)
+        cumulative = 0
+        for amount in amounts:
+            cumulative += amount
+            self.assertTrue(engine.threshold_eligible(cumulative, total, 500, True))
+            self.assertEqual(engine.invoiced_estimate(amount, amount * 0.04),
+                             (4.0, amount * 0.04))
+        self.assertFalse(engine.threshold_eligible(200, total, 800, True))
+
     def test_threshold_modes(self):
         self.assertFalse(engine.threshold_eligible(200, 600, 500))
         self.assertTrue(engine.threshold_eligible(500, 600, 500))

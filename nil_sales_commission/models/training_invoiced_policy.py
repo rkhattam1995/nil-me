@@ -58,7 +58,7 @@ class TrainingCommissionPolicy(models.Model):
     threshold_mode = fields.Selection(
         [('crossing', 'From the invoice reaching the minimum'),
          ('retroactive', 'All period invoices after the minimum is reached')],
-        required=True, string='Threshold Application', default='crossing',
+        required=True, string='Threshold Application', default='retroactive',
     )
     lower_margin = fields.Float(required=True, string='Middle Band Starts at (%)')
     upper_margin = fields.Float(required=True, string='Upper Band Starts at (%)')
@@ -508,7 +508,8 @@ class TrainingCommissionPreview(models.TransientModel):
             rows.append({
                 'invoice_id': invoice.id, 'company_id': invoice.company_id.id,
                 'invoice_date': invoice.invoice_date,
-                'basis_usd': basis, 'cumulative_usd': running_basis,
+                'basis_usd': basis, 'cumulative_usd': (
+                    annual_basis if policy.threshold_mode == 'retroactive' else running_basis),
                 'margin_pct': row['margin'],
                 'commission_rate': rate,
                 'payment_threshold_met': eligible,
@@ -551,12 +552,12 @@ class TrainingCommissionPreviewLine(models.TransientModel):
     invoice_date = fields.Date(readonly=True)
     currency_id = fields.Many2one('res.currency', related='preview_id.currency_id', readonly=True)
     basis_usd = fields.Monetary(currency_field='currency_id', readonly=True, string='Invoiced Basis USD')
-    cumulative_usd = fields.Monetary(currency_field='currency_id', readonly=True, string='Accumulated USD')
+    cumulative_usd = fields.Monetary(currency_field='currency_id', readonly=True, string='Total Invoiced USD')
     margin_pct = fields.Float(readonly=True, string='Weighted Margin (%)')
     commission_rate = fields.Float(readonly=True, string='Effective Commission (%)')
     commission_usd = fields.Monetary(currency_field='currency_id', readonly=True, string='Estimated Commission USD')
-    payment_threshold_met = fields.Boolean(string='Payment Threshold Met', readonly=True)
-    status = fields.Selection([('review', 'Review'), ('eligible', 'Calculated'), ('below', 'Calculated; threshold pending')], readonly=True)
+    payment_threshold_met = fields.Boolean(string='Eligibility Met', readonly=True)
+    status = fields.Selection([('review', 'Review'), ('eligible', 'Calculated'), ('below', 'Calculated')], readonly=True)
     notes = fields.Char(readonly=True, string='Review Reason')
 
     _sql_constraints = [

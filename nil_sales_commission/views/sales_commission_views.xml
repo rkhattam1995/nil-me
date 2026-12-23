@@ -142,12 +142,9 @@
                                    decoration-success="invoice_payment_state == 'paid'"
                                    decoration-warning="invoice_payment_state in ('partial', 'in_payment')"
                                    decoration-danger="invoice_payment_state == 'not_paid'"/>
-                            <field name="invoice_payment_currency_id" invisible="not invoice_id"/>
+                            <field name="invoice_payment_currency_id" invisible="1"/>
                             <field name="invoice_net_amount" invisible="not invoice_id"/>
-                            <field name="invoice_total_amount" invisible="not invoice_id"/>
-                            <field name="invoice_settled_amount" invisible="not invoice_id"/>
                             <field name="invoice_outstanding_amount" invisible="not invoice_id"/>
-                            <field name="invoice_due_date" invisible="not invoice_id"/>
 
                             <field name="lead_id"
                                    readonly="state == 'paid'"/>
@@ -189,12 +186,11 @@
                             <field name="invoiced_refreshed_at" invisible="not invoiced_policy_id"/>
                             <field name="invoiced_has_result" invisible="1"/>
                             <field name="invoiced_basis" invisible="not invoiced_policy_id or not invoiced_has_result"/>
-                            <field name="invoiced_cumulative" invisible="not invoiced_policy_id or not invoiced_has_result"/>
-                            <field name="invoiced_rate" invisible="not invoiced_policy_id or not invoiced_has_result"/>
-                            <field name="invoiced_amount" invisible="not invoiced_policy_id or not invoiced_has_result" string="Invoiced Commission (Estimate)"/>
+                            <field name="invoiced_cumulative" invisible="not invoiced_policy_id or not invoiced_has_result" string="Total Invoiced USD"/>
+                            <field name="invoiced_rate" invisible="not invoiced_policy_id or not invoiced_has_result" string="Comm %"/>
+                            <field name="invoiced_amount" invisible="not invoiced_policy_id or not invoiced_has_result" string="Comm Amount (USD)"/>
                             <field name="invoiced_status" invisible="not invoiced_policy_id"/>
-                            <field name="invoiced_minimum_usd" invisible="not invoiced_policy_id"/>
-                            <field name="invoiced_threshold_status" invisible="not invoiced_policy_id or not invoiced_has_result"/>
+                            <field name="invoiced_threshold_status" invisible="not invoiced_policy_id or not invoiced_has_result" string="Overall Eligibility"/>
                             <field name="invoiced_notes" invisible="not invoiced_policy_id or not invoiced_notes"/>
                         </group>
 
@@ -204,6 +200,7 @@
                                invisible="not lead_id and not invoice_id"/>
 
                     <group invisible="not lead_id and not invoice_id">
+                        <field name="profit_lcp_course_ids" widget="many2many_tags" readonly="1"/>
                         <field name="profit_lcp_currency_id"/>
                         <field name="profit_lcp_review" invisible="not profit_lcp_review"/>
                         <field name="profit_training_value" invisible="profit_lcp_review"/>
@@ -282,40 +279,6 @@
                             <field name="profit_catering_cost" readonly="1"/>
                         </group>
                     </group>
-
-                    <separator string="Original LCP Training Details"
-                               invisible="(not lead_id and not invoice_id) or profit_lcp_review"/>
-                    <field name="profit_lcp_course_ids" nolabel="1" readonly="1"
-                           invisible="(not lead_id and not invoice_id) or profit_lcp_review">
-                        <tree create="0" edit="0" delete="0">
-                            <field name="training_id" string="Course"/>
-                            <field name="payment_method" string="Cash / CLC"/>
-                            <field name="location"/>
-                            <field name="instructor_id"/>
-                            <field name="lcp_days" string="Days"/>
-                            <field name="lcp_total_seats" string="Seats"/>
-                            <field name="lcp_currency_id" column_invisible="1"/>
-                            <field name="lcp_total_clcs" string="CLCs" optional="show"/>
-                            <field name="lcp_total_clcs_with_vat" string="CLCs + VAT" optional="show"/>
-                            <field name="lcp_clcs_per_seat" optional="hide"/>
-                            <field name="lcp_rate_card_per_seat" optional="show"/>
-                            <field name="price" string="Training Value"/>
-                            <field name="lcp_total_rate_card"/>
-                            <field name="lcp_cost_learning_partner" optional="show"/>
-                            <field name="lcp_partner_share_pct" optional="hide"/>
-                            <field name="lcp_instructor_source" optional="hide"/>
-                            <field name="lcp_instructor_md_rate" optional="hide"/>
-                            <field name="lcp_vendor_instructor_day" optional="hide"/>
-                            <field name="lcp_total_instructor_cost" optional="show"/>
-                            <field name="lcp_partner_share" optional="show"/>
-                            <field name="lcp_total_logistics" optional="hide"/>
-                            <field name="lcp_venue_cost" optional="hide"/>
-                            <field name="lcp_catering_cost" optional="hide"/>
-                            <field name="lcp_total_costs" optional="show"/>
-                            <field name="lcp_nilme_profit" optional="show"/>
-                            <field name="lcp_profit_margin" widget="percentage" optional="show"/>
-                        </tree>
-                    </field>
 
                     <group string="Payment / Accounting"
                            invisible="state in ('draft', 'excluded', 'cancelled')">
