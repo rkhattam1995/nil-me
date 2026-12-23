@@ -232,11 +232,35 @@ class TrainingCommissionPreview(models.TransientModel):
         currency = course.lcp_currency_id
         revenue = course.price
         margin = course.lcp_profit_margin * 100.0 if revenue > 0 else None
+        # Completed deals use the original CRM training price minus the
+        # linked Koenig PO training order lines, not the invoice amount.
+        lead = course.lead_id
+        if lead and (lead.stage_id.name or '').strip().lower() == 'completed':
+            pos = self.env['purchase.order'].sudo().search([
+                ('crm_lead_id', '=', lead.id), ('state', '!=', 'cancel'),
+                ('is_training_order', '=', True)])
+            pos = pos.filtered(
+                lambda po: (po.partner_id.name or '').strip().lower() == 'koenig')
+            if len(pos) != 1 or not currency or revenue <= 0:
+                margin = None
+            else:
+                po = pos[0]
+                lines = po.order_line.filtered(
+                    lambda line: line.display_type in (False, 'product'))
+                # A multi-course lead needs a reliable line-to-course match.
+                if len(lead.training_course_ids) != 1 or not lines:
+                    margin = None
+                else:
+                    cost = po.currency_id._convert(
+                        sum(lines.mapped('price_subtotal')), currency,
+                        inv.company_id, inv.invoice_date, round=False)
+                    margin = (revenue - cost) / revenue * 100.0
         # Unassigned costs mean the per-training LCP is not complete.
-        if course.lcp_unassigned_logistics_count:
-            margin = None
-        if not course.lcp_cost_learning_partner:
-            margin = None
+        if (not lead or (lead.stage_id.name or '').strip().lower() != 'completed'):
+            if course.lcp_unassigned_logistics_count:
+                margin = None
+            if not course.lcp_cost_learning_partner:
+                margin = None
         card = course._nil_commission_lcp_rate_card()
         planned_usd = 0.0
         terms = self.env['sale.order.line'].sudo()
