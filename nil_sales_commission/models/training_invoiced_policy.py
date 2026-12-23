@@ -11,6 +11,7 @@ from odoo.exceptions import AccessError, ValidationError
 from .training_invoiced_engine import (
     allocate_rate_card,
     invoiced_estimate,
+    is_completed_stage,
     commission_rate,
     net_refund_factor,
     threshold_eligible,
@@ -236,7 +237,7 @@ class TrainingCommissionPreview(models.TransientModel):
         # PO (or Sales Order) amount, for the lead as a whole.
         lead = course.lead_id
         info = False
-        if lead and (lead.stage_id.name or '').strip().lower() == 'completed':
+        if lead and is_completed_stage(lead.stage_id.name):
             margin = None
             courses = lead.training_course_ids
             price = sum(courses.mapped('price'))
@@ -249,7 +250,7 @@ class TrainingCommissionPreview(models.TransientModel):
                     if source == 'so':
                         info = _('No PO found: margin calculated from the Sales Order amount.')
         # Unassigned costs mean the per-training LCP is not complete.
-        if (not lead or (lead.stage_id.name or '').strip().lower() != 'completed'):
+        if (not lead or not is_completed_stage(lead.stage_id.name)):
             if course.lcp_unassigned_logistics_count:
                 margin = None
             if not course.lcp_cost_learning_partner:
@@ -411,7 +412,7 @@ class TrainingCommissionPreview(models.TransientModel):
         stages = (policy.invoiced_stage_ids.sudo() or self.env['crm.stage'].sudo().search([
             ('name', '=ilike', 'Invoiced')]))
         stages |= self.env['crm.stage'].sudo().search([
-            ('name', '=ilike', 'Completed')])
+            ('name', '=ilike', 'Completed%')])
         for group in groups.values():
             selected = group.filtered(lambda move: (
                 move._nil_get_deal_salesperson() == policy.salesperson_id

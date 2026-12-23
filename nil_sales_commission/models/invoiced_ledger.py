@@ -96,7 +96,7 @@ class SalesCommission(models.Model):
         if any(not p.invoiced_stage_ids for p in accessible.values()):
             default_stages = self.env['crm.stage'].sudo().search([('name', '=ilike', 'Invoiced')])
         completed_stages = self.env['crm.stage'].sudo().search([
-            ('name', '=ilike', 'Completed')])
+            ('name', '=ilike', 'Completed%')])
         statuses = {'eligible': _('Invoiced estimate'), 'below': _('Invoiced estimate'),
                     'review': _('Needs review')}
         for rec in self:

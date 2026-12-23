@@ -3,7 +3,13 @@
 No employee-specific rates or policy values are stored in source control.
 Amounts are supplied in USD; margin values are percentage points.
 """
+import re
 from math import isfinite
+
+
+def is_completed_stage(name):
+    """Stage names may carry icons or spaces, e.g. "Completed \u2705"."""
+    return re.sub(r'\W', '', name or '').lower() == 'completed'
 
 
 def commission_rate(margin, lower_margin, upper_margin, lower_rate, middle_rate, upper_rate):

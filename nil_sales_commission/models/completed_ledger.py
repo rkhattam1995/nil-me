@@ -11,7 +11,7 @@ from odoo.exceptions import UserError
 
 from .account_move import COMMISSION_CUTOFF_DATE
 from .sales_commission import RUBA_NAME
-from .training_invoiced_engine import commission_rate
+from .training_invoiced_engine import commission_rate, is_completed_stage
 
 _logger = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ class SalesCommission(models.Model):
             allowed_company_ids=companies, lang='en_US', nil_auto_sync=True)
         Lead = Commission.env['crm.lead']
         if leads is None:
-            leads = Lead.search([('stage_id.name', '=ilike', 'Completed')])
+            leads = Lead.search([('stage_id.name', '=ilike', 'Completed%')])
             existing = Commission.search([('auto_key', '=', 'completed')])
             leads |= existing.lead_id
             existing.filtered(
@@ -252,7 +252,7 @@ class CrmLead(models.Model):
     def _nil_is_completed(self):
         self.ensure_one()
         stage = self.sudo().stage_id.with_context(lang='en_US')
-        return (stage.name or '').strip().lower() == 'completed'
+        return is_completed_stage(stage.name)
 
     def _nil_sync_invoice_commissions_from_lead(self):
         result = super()._nil_sync_invoice_commissions_from_lead()
