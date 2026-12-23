@@ -344,7 +344,12 @@ class AccountMove(models.Model):
         if excluded:
             target_state = 'excluded'
 
-        elif not active:
+        elif not active and not (
+            row
+            and row.state == 'excluded'
+            and self.state == 'posted'
+            and not salesperson_changed
+        ):
             target_state = 'cancelled'
 
         elif (
@@ -594,6 +599,8 @@ class AccountMove(models.Model):
                 invoice.state == 'posted'
                 and date_allowed
                 and basis > 0.0
+                and lead
+                and lead._nil_is_commission_stage()
             )
 
             excluded = bool(

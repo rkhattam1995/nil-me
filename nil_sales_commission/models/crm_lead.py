@@ -18,6 +18,15 @@ class CrmLead(models.Model):
         groups='nil_sales_commission.group_nil_commission_manager',
     )
 
+    def _nil_is_commission_stage(self):
+        """Commission is only earned once the Lead stage is Completed."""
+        self.ensure_one()
+
+        # Stage names are translatable: always compare the English name.
+        stage = self.sudo().stage_id.with_context(lang='en_US')
+
+        return (stage.name or '').strip().lower() == 'completed'
+
     def _compute_commission_count(self):
         Commission = self.env['nil.sales.commission'].sudo()
 

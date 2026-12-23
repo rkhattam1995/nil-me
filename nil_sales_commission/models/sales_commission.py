@@ -1132,7 +1132,19 @@ class SalesCommission(models.Model):
                     'Commission percentage cannot be negative.'
                 ))
 
+    def _nil_check_lead_completed(self):
+        for rec in self:
+            lead = rec.lead_id.sudo()
+
+            if not lead or not lead._nil_is_commission_stage():
+                raise UserError(_(
+                    'The commission can only be approved or paid when its '
+                    'Lead is in the Completed stage.'
+                ))
+
     def action_approve(self):
+        self._nil_check_lead_completed()
+
         for rec in self:
             if rec.state not in (
                 'draft',
@@ -1299,6 +1311,8 @@ class SalesCommission(models.Model):
         )
 
     def action_mark_paid(self):
+        self._nil_check_lead_completed()
+
         for rec in self:
             if rec.state != 'pending':
                 raise UserError(_(
