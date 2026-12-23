@@ -31,6 +31,7 @@
                             <field name="company_ids" widget="many2many_tags"/>
                             <field name="date_from"/>
                             <field name="date_to"/>
+                            <field name="invoiced_stage_ids" widget="many2many_tags"/>
                             <field name="currency_id"/>
                         </group>
                         <group string="Accumulated Invoiced">
@@ -40,6 +41,7 @@
                         </group>
                     </group>
                     <group string="Exclusions (special programs only)">
+                        <field name="excluded_tag_ids" widget="many2many_tags"/>
                         <field name="excluded_lead_ids" widget="many2many_tags"/>
                         <field name="excluded_invoice_ids" widget="many2many_tags"/>
                     </group>

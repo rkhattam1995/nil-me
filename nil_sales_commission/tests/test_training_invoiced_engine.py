@@ -18,6 +18,14 @@ class TestTrainingInvoicedEngine(unittest.TestCase):
         self.assertAlmostEqual(first + second, 1200)
         self.assertEqual(engine.allocate_rate_card(1500, 1500, 1200, first + second), 0)
 
+    def test_full_quantity_rounding_does_not_reduce_card(self):
+        self.assertEqual(engine.allocate_rate_card(999.97, 1000, 1200, 0,
+                                                   full_quantity=True), 1200)
+        self.assertEqual(engine.allocate_rate_card(999.97, 1000, 1200, 400,
+                                                   full_quantity=True), 800)
+        self.assertEqual(engine.allocate_rate_card(499.985, 1000, 1200, 0,
+                                                   full_quantity=True, refund_factor=.5), 600)
+
     def test_partial_credit(self):
         self.assertAlmostEqual(engine.net_refund_factor(2000, 500), .75)
         self.assertEqual(engine.net_refund_factor(2000, 2500), 0)
