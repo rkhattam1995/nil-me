@@ -59,7 +59,7 @@
                         </group>
                     </group>
                     <div class="alert alert-info" role="alert">
-                        Invoiced estimate only. Cash uses untaxed invoice revenue; CLC uses the invoiced portion of the Rate Card. Click Calculate Invoiced after source data changes. The Commission Ledger displays the last successful calculation, not an automatic recalculation. No payment or journal entry is created.
+                        Invoiced estimate only. Commission is calculated as the invoiced LCP Rate Card × the margin-band commission rate, for both Cash and CLC. Click Calculate Invoiced after source data changes. The Commission Ledger displays the last successful calculation, not an automatic recalculation. No payment or journal entry is created.
                     </div>
                 </sheet>
             </form>

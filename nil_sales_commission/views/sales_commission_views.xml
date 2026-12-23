@@ -36,7 +36,14 @@
                 <field name="customer_id"/>
 
                 <field name="invoiced_currency_id" string="Currency"/>
-                <field name="invoiced_basis"/>
+                <field name="invoiced_basis" string="Total Rate Card (USD)"/>
+                <field name="profit_lcp_currency_id" string="LCP Currency" optional="show"/>
+                <field name="profit_total_rate_card" string="LCP Total Rate Card" optional="show"/>
+                <field name="profit_margin_pct" string="Profit Margin" widget="percentage" optional="show"/>
+                <field name="profit_nilme_share" string="NIL ME Share" optional="show"/>
+                <field name="profit_total_costs" string="Total Costs" optional="show"/>
+                <field name="profit_learning_partner" optional="hide"/>
+                <field name="profit_lcp_review" optional="hide"/>
                 <field name="invoiced_rate"/>
                 <field name="invoiced_amount"/>
                 <field name="invoiced_status"/>
@@ -185,7 +192,7 @@
                             <field name="invoiced_currency_id" invisible="not invoiced_policy_id"/>
                             <field name="invoiced_refreshed_at" invisible="not invoiced_policy_id"/>
                             <field name="invoiced_has_result" invisible="1"/>
-                            <field name="invoiced_basis" invisible="not invoiced_policy_id or not invoiced_has_result"/>
+                            <field name="invoiced_basis" string="Total Rate Card (USD)" invisible="not invoiced_policy_id or not invoiced_has_result"/>
                             <field name="invoiced_cumulative" invisible="not invoiced_policy_id or not invoiced_has_result" string="Total Invoiced USD"/>
                             <field name="invoiced_rate" invisible="not invoiced_policy_id or not invoiced_has_result" string="Comm %"/>
                             <field name="invoiced_amount" invisible="not invoiced_policy_id or not invoiced_has_result" string="Comm Amount (USD)"/>
@@ -261,7 +268,7 @@
                     </div>
 
                     <group string="LCP Cost Breakdown"
-                           invisible="(not lead_id and not invoice_id) or profit_lcp_review">
+                           invisible="not profit_lcp_course_ids or not profit_lcp_currency_id">
                         <group>
                             <field name="profit_total_rate_card" readonly="1"/>
                             <field name="profit_instructor_cost" readonly="1"/>

@@ -44,7 +44,7 @@ class SalesCommission(models.Model):
         'res.currency', compute='_compute_invoiced_display', string='Calculation Currency')
     invoiced_basis = fields.Monetary(
         compute='_compute_invoiced_display', currency_field='invoiced_currency_id',
-        string='Commission Basis')
+        string='Total Rate Card (USD)')
     invoiced_rate = fields.Float(compute='_compute_invoiced_display', string='Commission %')
     invoiced_amount = fields.Monetary(
         compute='_compute_invoiced_display', currency_field='invoiced_currency_id',
@@ -134,7 +134,8 @@ class SalesCommission(models.Model):
                         or rec.lead_id.stage_id not in (policy.invoiced_stage_ids or default_stages)))):
                 rec.invoiced_notes = _('Invoice or project is outside the current Invoiced scope. Refresh the policy to update cumulative results.')
                 continue
-            if not policy.ledger_cache_date:
+            if (not policy.ledger_cache_date
+                    or caches[policy.id].get('_formula') != 'lcp_rate_card_v1'):
                 rec.invoiced_status = _('Refresh required')
                 rec.invoiced_notes = _('Run Calculate Invoiced to generate results. No estimate has been calculated yet.')
                 continue

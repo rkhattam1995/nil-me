@@ -108,7 +108,7 @@ class TrainingCommissionPolicy(models.Model):
             ('state', 'not in', ['excluded', 'cancelled']),
         ], order='id')
         canonical = set()
-        cache = {}
+        cache = {'_formula': 'lcp_rate_card_v1'}
         for ledger in ledger_rows:
             key = Preview._key(ledger.invoice_id)
             if key in canonical:
@@ -174,7 +174,7 @@ class TrainingCommissionPreview(models.TransientModel):
     policy_id = fields.Many2one('nil.training.commission.policy', required=True, readonly=True)
     currency_id = fields.Many2one('res.currency', related='policy_id.currency_id', readonly=True)
     line_ids = fields.One2many('nil.training.commission.preview.line', 'preview_id', readonly=True)
-    total_basis_usd = fields.Monetary(string='Invoiced-stage Basis USD', currency_field='currency_id', readonly=True)
+    total_basis_usd = fields.Monetary(string='Total Invoiced Rate Card (USD)', currency_field='currency_id', readonly=True)
     annual_basis_usd = fields.Monetary(string='Accumulated Posted Training USD', currency_field='currency_id', readonly=True)
     total_commission_usd = fields.Monetary(string='Invoiced Commission (Estimate)', currency_field='currency_id', readonly=True)
     threshold_reached = fields.Boolean(readonly=True)
@@ -237,14 +237,20 @@ class TrainingCommissionPreview(models.TransientModel):
             margin = None
         if not course.lcp_cost_learning_partner:
             margin = None
-        card = course.lcp_total_rate_card
+        card = course._nil_commission_lcp_rate_card()
         planned_usd = 0.0
         terms = self.env['sale.order.line'].sudo()
         for order in orders:
             for line in order.order_line.filtered(
                 lambda row: row.display_type in (False, 'product') and not row.is_downpayment
             ):
-                if self._sale_course(line, candidates) == course:
+                matched = self._sale_course(line, candidates)
+                if not matched and not line.nil_sync_training_id:
+                    billed = self._commercial_lines(inv).filtered(
+                        lambda invoice_line: invoice_line.sale_line_ids == line)
+                    if len(billed) == 1:
+                        matched = inv._nil_commission_single_snapshot_course(billed, candidates)
+                if matched == course:
                     terms |= line
                     val = self._usd(line.price_subtotal, order.currency_id, inv.company_id, inv.invoice_date)
                     if val is None:
@@ -362,7 +368,7 @@ class TrainingCommissionPreview(models.TransientModel):
         ], order='invoice_date, id')
 
         # Earlier invoices, other salespeople and excluded invoices still
-        # consume their invoiced share of a CLC card. Only the selected
+        # consume their invoiced share of a Rate Card. Only the selected
         # salesperson's eligible period invoices enter the report.
         unmatched_credits = Move.search_count([
             ('move_type', '=', 'out_refund'), ('state', '=', 'posted'),
@@ -427,18 +433,16 @@ class TrainingCommissionPreview(models.TransientModel):
             basis, potential, margins = 0.0, 0.0, []
             details = []
             # An unresolved historical allocation may already have consumed
-            # this card. Block later automatic CLC estimates for that source.
+            # this card. Block later automatic Rate Card estimates for that source.
             candidate_cards = {
-                course.id for course in candidates if course.payment_method == 'clc'
+                course.id for course in candidates if course.payment_method in ('cash', 'clc')
             }
             if not reason and allocations:
                 for key, amount, data in allocations:
                     net_amount = amount * factor
-                    if data['method'] == 'cash':
-                        portion = net_amount
-                    elif data['method'] == 'clc':
+                    if data['method'] in ('cash', 'clc'):
                         if key in blocked_card:
-                            reason = _('An earlier invoice sharing this CLC card requires review.')
+                            reason = _('An earlier invoice sharing this Rate Card requires review.')
                             break
                         contract = data['contract_usd'] or 0.0
                         card = data['card_usd'] or 0.0
@@ -446,7 +450,7 @@ class TrainingCommissionPreview(models.TransientModel):
                             net_amount, contract, card, used_card[key],
                             full_quantity=data['full_quantity'], refund_factor=factor)
                         if portion is None:
-                            reason = _('CLC Rate Card or invoiced contract basis is missing.')
+                            reason = _('LCP Rate Card or invoiced contract information is missing.')
                             break
                     else:
                         reason = _('Training payment method is missing.')
@@ -456,8 +460,7 @@ class TrainingCommissionPreview(models.TransientModel):
                     blocked_card.update(candidate_cards)
                 if not reason:
                     for key, portion, data in details:
-                        if data['method'] == 'clc':
-                            used_card[key] += portion
+                        used_card[key] += portion
                         basis += portion
                         if portion <= 0.0:
                             continue
@@ -551,7 +554,7 @@ class TrainingCommissionPreviewLine(models.TransientModel):
     company_id = fields.Many2one('res.company', required=True, readonly=True)
     invoice_date = fields.Date(readonly=True)
     currency_id = fields.Many2one('res.currency', related='preview_id.currency_id', readonly=True)
-    basis_usd = fields.Monetary(currency_field='currency_id', readonly=True, string='Invoiced Basis USD')
+    basis_usd = fields.Monetary(currency_field='currency_id', readonly=True, string='Rate Card (USD)')
     cumulative_usd = fields.Monetary(currency_field='currency_id', readonly=True, string='Total Invoiced USD')
     margin_pct = fields.Float(readonly=True, string='Weighted Margin (%)')
     commission_rate = fields.Float(readonly=True, string='Effective Commission (%)')
