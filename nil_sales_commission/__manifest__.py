@@ -1,6 +1,6 @@
 {
     'name': 'NIL Sales Commission',
-    'version': '17.0.2.1.13',
+    'version': '17.0.2.1.14',
     'category': 'CRM',
     'summary': 'Invoice-based sales commission ledger',
     'description': """
@@ -10,6 +10,7 @@ NIL Sales Commission
 - Automatically backfills existing eligible invoices on module install/upgrade.
 - Archives historical duplicate commission rows even when different invoice records have the same invoice number, company, customer, date and currency, without changing payments.
 - Legacy commission amounts remain unchanged; configured Invoiced policies use original LCP Rate Card for both Cash and CLC.
+- Completed CRM leads appear in the ledger: commission = (training price - PO) x rate.
 - Pending commissions have no accounting entry.
 - Marking a commission as Paid creates and posts the accounting journal entry.
 - Ruba commission is disabled and hidden from ledger and analysis.
@@ -34,6 +35,7 @@ NIL Sales Commission
         'views/sales_commission_views.xml',
         'views/crm_lead_views.xml',
         'views/training_invoiced_policy_views.xml',
+        'data/completed_commission.xml',
     ],
     'installable': True,
     'application': False,

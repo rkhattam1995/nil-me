@@ -61,6 +61,13 @@ class CrmLead(models.Model):
                 ('state', 'in', ('sale', 'done'))])
         total = 0.0
         for order in orders:
+            # Odoo silently converts at 1:1 when a rate is missing.
+            if order.currency_id != currency:
+                for needed in (order.currency_id | currency) - order.company_id.currency_id:
+                    if not self.env['res.currency.rate'].sudo().search_count(
+                            [('currency_id', '=', needed.id),
+                             ('company_id', 'in', [order.company_id.id, False])], limit=1):
+                        return None, _('Missing exchange rate for the order currency.')
             total += order.currency_id._convert(
                 order.amount_untaxed, currency, order.company_id,
                 fields.Date.to_date(order.date_order), round=False)
