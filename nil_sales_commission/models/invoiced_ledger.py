@@ -95,6 +95,8 @@ class SalesCommission(models.Model):
         default_stages = self.env['crm.stage'].sudo().browse()
         if any(not p.invoiced_stage_ids for p in accessible.values()):
             default_stages = self.env['crm.stage'].sudo().search([('name', '=ilike', 'Invoiced')])
+        completed_stages = self.env['crm.stage'].sudo().search([
+            ('name', '=ilike', 'Completed')])
         statuses = {'eligible': _('Invoiced estimate'), 'below': _('Invoiced estimate'),
                     'review': _('Needs review')}
         for rec in self:
@@ -131,11 +133,12 @@ class SalesCommission(models.Model):
                     or (rec.lead_id and (
                         rec.lead_id in policy.excluded_lead_ids
                         or rec.lead_id.tag_ids & policy.excluded_tag_ids
-                        or rec.lead_id.stage_id not in (policy.invoiced_stage_ids or default_stages)))):
+                        or rec.lead_id.stage_id not in (
+                            (policy.invoiced_stage_ids or default_stages) | completed_stages)))):
                 rec.invoiced_notes = _('Invoice or project is outside the current Invoiced scope. Refresh the policy to update cumulative results.')
                 continue
             if (not policy.ledger_cache_date
-                    or caches[policy.id].get('_formula') != 'lcp_rate_card_v1'):
+                    or caches[policy.id].get('_formula') != 'lcp_rate_card_v2'):
                 rec.invoiced_status = _('Refresh required')
                 rec.invoiced_notes = _('Run Calculate Invoiced to generate results. No estimate has been calculated yet.')
                 continue

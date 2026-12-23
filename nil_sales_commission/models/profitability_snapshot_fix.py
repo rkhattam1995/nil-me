@@ -36,6 +36,39 @@ class TrainingCourse(models.Model):
         return matches if self.training_id and len(matches) == 1 else candidates.browse()
 
 
+class CrmLead(models.Model):
+    _inherit = 'crm.lead'
+
+    def _nil_completed_order_cost(self, currency):
+        """Amount deducted from the training price of a Completed lead.
+
+        Linked training Purchase Orders first; if there is none, the
+        confirmed Sales Orders. Confirmed POs win over draft RFQs.
+        Returns (amount, 'po'|'so') or (None, reason).
+        """
+        self.ensure_one()
+        lead = self.sudo()
+        orders = self.env['purchase.order'].sudo().search([
+            ('crm_lead_id', '=', lead.id), ('state', '!=', 'cancel'),
+            ('is_training_order', '=', True)])
+        source = 'po'
+        orders = orders.filtered(
+            lambda po: po.state in ('purchase', 'done')) or orders
+        if not orders:
+            source = 'so'
+            orders = self.env['sale.order'].sudo().search([
+                ('opportunity_id', '=', lead.id),
+                ('state', 'in', ('sale', 'done'))])
+        total = 0.0
+        for order in orders:
+            total += order.currency_id._convert(
+                order.amount_untaxed, currency, order.company_id,
+                fields.Date.to_date(order.date_order), round=False)
+        if total <= 0:
+            return None, _('No Purchase Order or Sales Order amount on Completed lead.')
+        return total, source
+
+
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
@@ -173,29 +206,10 @@ class SalesCommission(models.Model):
     profit_lcp_course_ids = fields.Many2many('training.course', string='Original CRM Training', compute='_compute_profit_margin_summary', compute_sudo=True)
 
     def _nil_completed_koenig_cost(self, lead):
-        """Use one explicitly linked Koenig order, never an invoice amount."""
         self.ensure_one()
-        company = lead.company_id or self.env.company
-        Purchase = self.env['purchase.order'].sudo()
-        orders = Purchase.search([('crm_lead_id', '=', lead.id)])
-        koenig = orders.filtered(
-            lambda po: po.state != 'cancel'
-            and po.is_training_order
-            and (po.partner_id.name or '').strip().lower() == 'koenig')
-        if len(koenig) > 1:
-            return None, _('Multiple Koenig purchase orders; review required.')
-        if len(koenig) == 1:
-            lines = koenig.order_line.filtered(
-                lambda line: line.display_type in (False, 'product'))
-            if not lines:
-                return None, _('Koenig PO has no order lines.')
-            amount = sum(lines.mapped('price_subtotal'))
-            return koenig.currency_id._convert(
-                amount, company.currency_id,
-                company, fields.Date.to_date(koenig.date_order), round=False), False
-        # A customer Sales Order is not evidence of Koenig vendor cost.
-        # Never substitute the customer's sales price for a supplier price.
-        return None, _('No linked Koenig PO with verifiable training cost; review required.')
+        cost, source = lead._nil_completed_order_cost(
+            (lead.company_id or self.env.company).currency_id)
+        return (cost, False) if cost is not None else (None, source)
 
     @api.depends('invoice_id', 'invoice_id.invoice_line_ids', 'lead_id',
                  'lead_id.training_course_ids', 'lead_id.training_course_ids.price',
