@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_training_commission_policy_tree" model="ir.ui.view">
+        <field name="name">nil.training.commission.policy.tree</field>
+        <field name="model">nil.training.commission.policy</field>
+        <field name="arch" type="xml">
+            <tree string="Training Invoiced Policies">
+                <field name="name"/>
+                <field name="salesperson_id"/>
+                <field name="company_ids" widget="many2many_tags"/>
+                <field name="date_from"/>
+                <field name="date_to"/>
+                <field name="currency_id" column_invisible="1"/>
+                <field name="threshold_usd"/>
+            </tree>
+        </field>
+    </record>
+    <record id="view_training_commission_policy_form" model="ir.ui.view">
+        <field name="name">nil.training.commission.policy.form</field>
+        <field name="model">nil.training.commission.policy</field>
+        <field name="arch" type="xml">
+            <form string="Training Invoiced Policy">
+                <header>
+                    <button name="action_open_preview" type="object" string="Calculate Invoiced" class="oe_highlight"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group string="Scope">
+                            <field name="name"/>
+                            <field name="salesperson_id"/>
+                            <field name="company_ids" widget="many2many_tags"/>
+                            <field name="date_from"/>
+                            <field name="date_to"/>
+                            <field name="currency_id"/>
+                        </group>
+                        <group string="Accumulated Invoiced">
+                            <field name="target_usd"/>
+                            <field name="threshold_usd"/>
+                            <field name="threshold_mode"/>
+                        </group>
+                    </group>
+                    <group string="Exclusions (special programs only)">
+                        <field name="excluded_lead_ids" widget="many2many_tags"/>
+                        <field name="excluded_invoice_ids" widget="many2many_tags"/>
+                    </group>
+                    <group string="Margin Bands">
+                        <group>
+                            <field name="lower_margin"/>
+                            <field name="upper_margin"/>
+                        </group>
+                        <group>
+                            <field name="lower_rate"/>
+                            <field name="middle_rate"/>
+                            <field name="upper_rate"/>
+                        </group>
+                    </group>
+                    <div class="alert alert-info" role="alert">
+                        Invoiced estimate only. Cash uses untaxed invoice revenue; CLC uses the invoiced portion of the Rate Card. No payment or journal entry is created.
+                    </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_training_commission_preview_form" model="ir.ui.view">
+        <field name="name">nil.training.commission.preview.form</field>
+        <field name="model">nil.training.commission.preview</field>
+        <field name="arch" type="xml">
+            <form string="Invoiced Training Commission" create="0" edit="0" delete="0">
+                <header>
+                    <button name="action_refresh" type="object" string="Refresh" class="oe_highlight"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="policy_id"/>
+                            <field name="currency_id"/>
+                            <field name="threshold_reached"/>
+                        </group>
+                        <group>
+                            <field name="total_basis_usd"/>
+                            <field name="total_commission_usd"/>
+                            <field name="duplicate_count"/>
+                            <field name="review_count"/>
+                            <field name="unlinked_credit_count"/>
+                        </group>
+                    </group>
+                    <field name="line_ids" readonly="1">
+                        <tree create="0" edit="0" delete="0"
+                              decoration-warning="status == 'review'"
+                              decoration-muted="status == 'below'">
+                            <field name="invoice_date"/>
+                            <field name="invoice_id"/>
+                            <field name="company_id"/>
+                            <field name="currency_id" column_invisible="1"/>
+                            <field name="basis_usd" sum="Basis"/>
+                            <field name="cumulative_usd"/>
+                            <field name="margin_pct"/>
+                            <field name="commission_rate"/>
+                            <field name="commission_usd" sum="Estimated"/>
+                            <field name="status"/>
+                            <field name="notes" optional="show"/>
+                        </tree>
+                    </field>
+                    <div class="alert alert-info" role="alert">
+                        Review entries may contain identified basis but never generate estimated commission. Unresolved invoices and unlinked credit notes require accounting review before settlement.
+                    </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_training_commission_policy" model="ir.actions.act_window">
+        <field name="name">Training – Invoiced</field>
+        <field name="res_model">nil.training.commission.policy</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+    <menuitem id="menu_training_commission_policy" name="Training – Invoiced"
+              parent="nil_sales_commission.menu_nil_commission_root"
+              action="action_training_commission_policy" sequence="4"
+              groups="nil_sales_commission.group_nil_commission_manager"/>
+</odoo>

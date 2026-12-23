@@ -3,3 +3,4 @@ from . import crm_lead
 from . import account_move
 from . import invoice_commission_fix
 from . import profitability_snapshot_fix
+from . import training_invoiced_policy

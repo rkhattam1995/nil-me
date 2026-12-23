@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <function model="account.move" name="_nil_backfill_sales_commissions"/>
+    <!-- The invoiced training preview uses accounting invoices directly.
+         Never replay the legacy commission ledger backfill on a module
+         upgrade: it can change legacy rows and settled accounting moves.
+         Preserve the original backfill for clean installations. -->
+    <data noupdate="1">
+        <function model="account.move" name="_nil_backfill_sales_commissions"/>
+    </data>
 </odoo>

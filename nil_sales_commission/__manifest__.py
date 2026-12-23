@@ -1,6 +1,6 @@
 {
     'name': 'NIL Sales Commission',
-    'version': '17.0.2.1.7',
+    'version': '17.0.2.1.8',
     'category': 'CRM',
     'summary': 'Invoice-based sales commission ledger',
     'description': """
@@ -15,6 +15,7 @@ NIL Sales Commission
 - Ruba commission is disabled and hidden from ledger and analysis.
 - LCP cost and profit details are displayed read-only.
 - Detailed commission ledger and pivot analysis.
+- Configurable read-only Invoiced Training preview (USD) spanning selected companies.
 - Access is restricted to the dedicated NIL Commission Manager group.
     """,
     'author': 'NIL ME',
@@ -32,6 +33,7 @@ NIL Sales Commission
         'data/commission_backfill.xml',
         'views/sales_commission_views.xml',
         'views/crm_lead_views.xml',
+        'views/training_invoiced_policy_views.xml',
     ],
     'installable': True,
     'application': False,
