@@ -172,6 +172,31 @@ class SalesCommission(models.Model):
     profit_lcp_review = fields.Char(string='LCP Review', compute='_compute_profit_margin_summary', compute_sudo=True)
     profit_lcp_course_ids = fields.Many2many('training.course', string='Original CRM Training', compute='_compute_profit_margin_summary', compute_sudo=True)
 
+    def _nil_completed_koenig_cost(self, lead):
+        """Use one explicitly linked Koenig order, never an invoice amount."""
+        self.ensure_one()
+        company = lead.company_id or self.env.company
+        Purchase = self.env['purchase.order'].sudo()
+        orders = Purchase.search([('crm_lead_id', '=', lead.id)])
+        koenig = orders.filtered(
+            lambda po: po.state != 'cancel'
+            and po.is_training_order
+            and (po.partner_id.name or '').strip().lower() == 'koenig')
+        if len(koenig) > 1:
+            return None, _('Multiple Koenig purchase orders; review required.')
+        if len(koenig) == 1:
+            lines = koenig.order_line.filtered(
+                lambda line: line.display_type in (False, 'product'))
+            if not lines:
+                return None, _('Koenig PO has no order lines.')
+            amount = sum(lines.mapped('price_subtotal'))
+            return koenig.currency_id._convert(
+                amount, company.currency_id,
+                company, fields.Date.to_date(koenig.date_order), round=False), False
+        # A customer Sales Order is not evidence of Koenig vendor cost.
+        # Never substitute the customer's sales price for a supplier price.
+        return None, _('No linked Koenig PO with verifiable training cost; review required.')
+
     @api.depends('invoice_id', 'invoice_id.invoice_line_ids', 'lead_id',
                  'lead_id.training_course_ids', 'lead_id.training_course_ids.price',
                  'lead_id.training_course_ids.lcp_total_costs',
@@ -195,10 +220,17 @@ class SalesCommission(models.Model):
             'profit_onsite_cost': 'lcp_all_onsite_expenses',
         }
         for rec in self:
-            if rec.invoice_id:
+            lead = rec.lead_id.sudo()
+            completed = bool(
+                lead and (lead.stage_id.name or '').strip().lower() == 'completed')
+            if completed:
+                # Completed profitability is lead-based, not invoice-based.
+                courses = lead.training_course_ids.sudo()
+                reason = False if courses else _('No CRM training price on Completed lead.')
+            elif rec.invoice_id:
                 courses, reason = rec.invoice_id._nil_commission_lcp_courses()
             else:
-                courses = rec.lead_id.sudo().training_course_ids
+                courses = lead.training_course_ids
                 reason = False if courses else _('No original CRM training LCP.')
             currencies = courses.mapped('lcp_currency_id')
             if courses and (len(currencies) != 1 or any(not c.lcp_currency_id for c in courses)):
@@ -217,6 +249,30 @@ class SalesCommission(models.Model):
                     rows = valid.filtered(lambda c: c.location != 'Online')
                 rec[target] = sum(rows.mapped(source))
             rec.profit_total_rate_card = sum(course._nil_commission_lcp_rate_card() for course in valid)
+            # Completed uses the CRM training price, not invoice revenue.
+            # Keep the original LCP breakdown for other stages.
+            if completed and not reason:
+                cost, cost_review = rec._nil_completed_koenig_cost(lead)
+                if cost_review:
+                    rec.profit_lcp_review = cost_review
+                    rec.profit_total_costs = 0.0
+                    rec.profit_nilme_share = 0.0
+                    rec.profit_margin_pct = 0.0
+                    continue
+                # Convert the CRM training value to the lead company currency.
+                training = sum(courses.mapped('price'))
+                currency = currencies[:1]
+                company = lead.company_id or self.env.company
+                if currency and currency != company.currency_id:
+                    training = currency._convert(
+                        training, company.currency_id,
+                        company, fields.Date.context_today(rec), round=False)
+                rec.profit_training_value = training
+                rec.profit_total_costs = cost
+                rec.profit_nilme_share = training - cost
+                rec.profit_margin_pct = (
+                    (training - cost) / training if training else 0.0)
+                continue
             rec.profit_margin_pct = (
                 rec.profit_nilme_share / rec.profit_training_value
                 if rec.profit_training_value and not reason else 0.0)
