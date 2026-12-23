@@ -28,19 +28,19 @@
                 <field name="invoice_outstanding_amount" optional="show"/>
 
                 <field name="salesperson_id"
-                       string="Commission For"/>
+                       column_invisible="1"/>
 
                 <field name="lead_id"
                        optional="show"/>
 
-                <field name="customer_id"/>
+                <field name="customer_id" column_invisible="1"/>
 
                 <field name="invoiced_currency_id" string="Currency"/>
                 <field name="completed_price" optional="show"/>
                 <field name="completed_cost" optional="show"/>
                 <field name="completed_profit" optional="show"/>
                 <field name="completed_cost_source" optional="show"/>
-                <field name="invoiced_basis" string="Commission Basis (USD)"/>
+                <field name="invoiced_basis" string="Rate Card"/>
                 <field name="profit_lcp_currency_id" string="LCP Currency" optional="show"/>
                 <field name="profit_total_rate_card" string="LCP Total Rate Card" optional="show"/>
                 <field name="profit_margin_pct" string="Profit Margin" widget="percentage" optional="show"/>
@@ -189,7 +189,7 @@
                             <field name="currency_id" invisible="invoiced_policy_id"
                                    readonly="state == 'paid'"/>
                             <field name="training_value" invisible="invoiced_policy_id"
-                                   string="Commission Basis" readonly="state == 'paid' or auto_key == 'completed'"/>
+                                   string="Rate Card" readonly="state == 'paid' or auto_key == 'completed'"/>
                             <field name="completed_price" invisible="auto_key != 'completed'"/>
                             <field name="completed_cost" invisible="auto_key != 'completed'"/>
                             <field name="completed_profit" invisible="auto_key != 'completed'"/>
