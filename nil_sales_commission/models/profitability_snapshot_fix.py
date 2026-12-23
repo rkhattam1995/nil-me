@@ -2,7 +2,7 @@
 """One authoritative source: the original CRM training's live LCP."""
 from odoo import _, api, fields, models
 
-from .training_invoiced_engine import explicit_rate_card
+from .training_invoiced_engine import explicit_rate_card, is_completed_stage
 
 
 class TrainingCourse(models.Model):
@@ -243,7 +243,7 @@ class SalesCommission(models.Model):
         for rec in self:
             lead = rec.lead_id.sudo()
             completed = bool(
-                lead and (lead.stage_id.name or '').strip().lower() == 'completed')
+                lead and is_completed_stage(lead.stage_id.name))
             if completed:
                 # Completed profitability is lead-based, not invoice-based.
                 courses = lead.training_course_ids.sudo()
