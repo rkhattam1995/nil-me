@@ -75,9 +75,10 @@ it, or retrospectively to the policy period, as configured.
 posted external customer training invoices, before tax, across the selected
 companies. Each logical invoice appears once. Different companies' different
 invoices are not merged merely because their invoice numbers match.
-Cash uses the identified invoiced revenue; CLC allocates the rate card
-proportionately to billed contract revenue and caps allocations by original
-training record, including earlier and other-owner invoices. Linked posted
+Both Cash and CLC use the original LCP Rate Card, including an explicitly
+entered Rate Card/Seat multiplied by seats when the computed Cash card is zero.
+The invoiced portion is allocated proportionately to billed contract revenue
+and capped by original training record, including earlier and other-owner invoices. Linked posted
 credit notes reduce invoiced amounts as of the policy end date. Missing
 currency rates, ambiguous course allocation, and mixed PS/training invoices
 require review rather than an automatic estimate. Unlinked credit notes

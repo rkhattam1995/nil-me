@@ -2,9 +2,17 @@
 """One authoritative source: the original CRM training's live LCP."""
 from odoo import _, api, fields, models
 
+from .training_invoiced_engine import explicit_rate_card
+
 
 class TrainingCourse(models.Model):
     _inherit = 'training.course'
+
+    def _nil_commission_lcp_rate_card(self):
+        self.ensure_one()
+        return explicit_rate_card(self.lcp_total_rate_card,
+                                  self.lcp_rate_card_per_seat,
+                                  self.no_of_student)
 
     def _nil_commission_crm_root(self):
         """Follow copies to their original CRM row, never use a document copy."""
@@ -46,6 +54,34 @@ class AccountMove(models.Model):
             leads = invoice._nil_get_commission_lead().sudo()
         return orders, leads.mapped('training_course_ids').sudo(), leads
 
+    def _nil_commission_single_snapshot_course(self, line, candidates):
+        """Resolve a legacy generic product only using explicit LCP provenance.
+
+        A single original CRM course, a single commercial invoice line and
+        a single unambiguous linked invoice/order training snapshot must all
+        agree. Never infer a training from a name or a monetary amount.
+        """
+        self.ensure_one()
+        empty = candidates.browse()
+        invoice = self.sudo()
+        orders = invoice._nil_get_commission_sale_orders()
+        if (len(candidates) != 1 or invoice.pro_service_ids
+                or orders.mapped('pro_service_ids')):
+            return empty
+        commercial = invoice.invoice_line_ids.filtered(
+            lambda row: row.display_type in (False, 'product')
+            and abs(row.price_subtotal) > 1e-8)
+        if commercial != line.sudo():
+            return empty
+        sale_lines = line.sudo().sale_line_ids
+        if len(sale_lines) > 1 or sale_lines.filtered('is_downpayment'):
+            return empty
+        snapshots = invoice.training_course_ids or orders.mapped('training_course_ids')
+        if len(snapshots) != 1:
+            return empty
+        root = snapshots._nil_commission_crm_root()
+        return root if root and root == candidates else empty
+
     def _nil_commission_lcp_line(self, line, candidates):
         """Resolve exactly one course for a commercial invoice line."""
         self.ensure_one()
@@ -65,7 +101,9 @@ class AccountMove(models.Model):
             else:
                 matches = candidates.filtered(lambda c: c.training_id == sale_line.product_id)
                 if len(matches) != 1:
-                    return empty
+                    matches = self._nil_commission_single_snapshot_course(line, candidates)
+                    if not matches:
+                        return empty
                 explicit |= matches
         if sale_lines:
             return explicit if len(explicit) == 1 else empty
@@ -79,7 +117,7 @@ class AccountMove(models.Model):
                     lambda c: c.training_id == line.product_id):
                 roots |= snapshot._nil_commission_match_root(candidates)
             return roots if len(roots) == 1 else empty
-        return empty
+        return self._nil_commission_single_snapshot_course(line, candidates)
 
     def _nil_commission_lcp_courses(self):
         self.ensure_one()
@@ -145,7 +183,6 @@ class SalesCommission(models.Model):
             'profit_training_value': 'price',
             'profit_total_costs': 'lcp_total_costs',
             'profit_nilme_share': 'lcp_nilme_profit',
-            'profit_total_rate_card': 'lcp_total_rate_card',
             'profit_partner_share': 'lcp_partner_share',
             'profit_instructor_cost': 'lcp_total_instructor_cost',
             'profit_logistics_cost': 'lcp_total_logistics',
@@ -171,13 +208,15 @@ class SalesCommission(models.Model):
             rec.profit_lcp_course_ids = courses
             rec.profit_lcp_review = reason
             rec.profit_lcp_currency_id = currencies[:1] if len(currencies) == 1 else False
-            valid = courses if not reason else courses.browse()
+            valid = courses if (courses and len(currencies) == 1
+                                and all(c.lcp_currency_id for c in courses)) else courses.browse()
             rec.profit_learning_partner = ', '.join(sorted(set(valid.mapped('lcp_cost_learning_partner')) - {False, ''}))
             for target, source in mapping.items():
                 rows = valid
                 if source in ('lcp_venue_cost', 'lcp_catering_cost'):
                     rows = valid.filtered(lambda c: c.location != 'Online')
                 rec[target] = sum(rows.mapped(source))
+            rec.profit_total_rate_card = sum(course._nil_commission_lcp_rate_card() for course in valid)
             rec.profit_margin_pct = (
                 rec.profit_nilme_share / rec.profit_training_value
-                if rec.profit_training_value else 0.0)
+                if rec.profit_training_value and not reason else 0.0)

@@ -10,6 +10,15 @@ spec.loader.exec_module(engine)
 
 
 class TestTrainingInvoicedEngine(unittest.TestCase):
+    def test_original_card_not_invoice_or_profit(self):
+        self.assertEqual(engine.explicit_rate_card(11250, 1875, 6), 11250)
+        self.assertEqual(engine.explicit_rate_card(0, 1875, 6), 11250)
+        self.assertEqual(engine.explicit_rate_card(0, 0, 6), 0)
+        card = engine.explicit_rate_card(11250, 1875, 6)
+        basis = engine.allocate_rate_card(9520, 9520, card, 0, full_quantity=True)
+        self.assertEqual(basis, 11250)
+        self.assertEqual(engine.invoiced_estimate(basis, basis * .025), (2.5, 281.25))
+
     def test_split_rate_card_is_not_repeated(self):
         first = engine.allocate_rate_card(600, 1500, 1200, 0)
         second = engine.allocate_rate_card(900, 1500, 1200, first)
@@ -61,6 +70,17 @@ class TestTrainingInvoicedEngine(unittest.TestCase):
         calls = {node.func.attr for node in ast.walk(compute)
                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
         self.assertFalse(forbidden & calls)
+
+    def test_retroactive_threshold_uses_period_total_for_every_invoice(self):
+        amounts = [200, 400, 100]
+        total = sum(amounts)
+        cumulative = 0
+        for amount in amounts:
+            cumulative += amount
+            self.assertTrue(engine.threshold_eligible(cumulative, total, 500, True))
+            self.assertEqual(engine.invoiced_estimate(amount, amount * 0.04),
+                             (4.0, amount * 0.04))
+        self.assertFalse(engine.threshold_eligible(200, total, 800, True))
 
     def test_threshold_modes(self):
         self.assertFalse(engine.threshold_eligible(200, 600, 500))

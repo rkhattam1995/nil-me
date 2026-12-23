@@ -17,6 +17,16 @@ def commission_rate(margin, lower_margin, upper_margin, lower_rate, middle_rate,
     return lower_rate
 
 
+def explicit_rate_card(computed_total, rate_per_seat, seats):
+    """Read the actual LCP card, including explicitly entered Cash cards.
+
+    Never substitute sales price, invoice net revenue or profit for a card.
+    """
+    if computed_total and computed_total > 0:
+        return computed_total
+    return max(rate_per_seat or 0.0, 0.0) * max(seats or 0, 0)
+
+
 def allocate_rate_card(invoiced_usd, contract_usd, rate_card_usd, already_allocated_usd, *, full_quantity=False, refund_factor=1.0):
     """Allocate only the newly billed portion, never more than the card."""
     if contract_usd <= 0 or rate_card_usd <= 0:
