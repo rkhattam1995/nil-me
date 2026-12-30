@@ -53,7 +53,7 @@
                 <field name="invoiced_rate"/>
                 <field name="invoiced_amount"/>
                 <field name="payout_currency_id" column_invisible="1"/>
-                <field name="payout_amount" optional="show"/>
+                <field name="payout_amount" sum="Total to Pay" optional="show"/>
                 <field name="settlement_note" optional="show"/>
                 <field name="invoiced_status" column_invisible="1"/>
                 <field name="invoiced_threshold_status" column_invisible="1"/>
