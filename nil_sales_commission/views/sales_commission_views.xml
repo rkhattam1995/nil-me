@@ -40,7 +40,7 @@
                 <field name="completed_cost" optional="show"/>
                 <field name="completed_profit" optional="show"/>
                 <field name="completed_cost_source" optional="show"/>
-                <field name="invoiced_basis" string="Rate Card"/>
+                <field name="invoiced_basis" string="Commission Basis"/>
                 <field name="profit_lcp_currency_id" string="LCP Currency" optional="show"/>
                 <field name="profit_total_rate_card" string="LCP Total Rate Card" optional="show"/>
                 <field name="profit_margin_pct" string="Profit Margin" widget="percentage" optional="show"/>
@@ -48,8 +48,12 @@
                 <field name="profit_total_costs" string="Total Costs" optional="show"/>
                 <field name="profit_learning_partner" optional="hide"/>
                 <field name="profit_lcp_review" optional="hide"/>
+                <field name="settlement_margin" optional="show"/>
+                <field name="settlement_collected_date" optional="show"/>
+                <field name="settlement_late_months" optional="show"/>
                 <field name="invoiced_rate"/>
-                <field name="invoiced_amount"/>
+                <field name="invoiced_amount" sum="Total"/>
+                <field name="settlement_note" optional="show"/>
                 <field name="invoiced_status" column_invisible="1"/>
                 <field name="invoiced_threshold_status" column_invisible="1"/>
                 <field name="invoiced_refreshed_at" column_invisible="1"/>
@@ -105,7 +109,7 @@
 
                     <button name="action_exclude"
                             type="object"
-                            string="Exclude"
+                            string="Reject"
                             invisible="state in ('paid', 'excluded')"/>
 
                     <button name="action_reset_draft"
@@ -189,7 +193,12 @@
                             <field name="currency_id" invisible="invoiced_policy_id"
                                    readonly="state == 'paid'"/>
                             <field name="training_value" invisible="invoiced_policy_id"
-                                   string="Rate Card" readonly="state == 'paid' or auto_key == 'completed'"/>
+                                   string="Commission Basis" readonly="state == 'paid' or auto_key == 'completed' or settlement_policy_id"/>
+                            <field name="settlement_policy_id" invisible="not settlement_policy_id"/>
+                            <field name="settlement_margin" invisible="not settlement_policy_id"/>
+                            <field name="settlement_collected_date" invisible="not settlement_policy_id"/>
+                            <field name="settlement_late_months" invisible="not settlement_policy_id"/>
+                            <field name="settlement_note" invisible="not settlement_note"/>
                             <field name="completed_price" invisible="auto_key != 'completed'"/>
                             <field name="completed_cost" invisible="auto_key != 'completed'"/>
                             <field name="completed_manual_cost"
@@ -377,7 +386,7 @@
         string="Completed Leads"
         domain="[('lead_id.stage_id.name', '=ilike', 'Completed%')]"/>
 <filter name="fixed_sales"
-                        string="Loudy / Baraa Fixed"
+                        string="Automatic"
                         domain="[('auto_key', '=', 'salesperson')]"/>
 
                 <separator/>
@@ -438,7 +447,7 @@
         <field name="search_view_id"
                ref="view_sales_commission_search"/>
         <!-- Excluded rows disappear from the normal working ledger. -->
-        <field name="domain">[('superseded_by_completed', '=', False), ('state', '!=', 'excluded'), ('auto_key', '!=', 'ruba'), ('is_auto_ruba', '=', False), '|', ('salesperson_id', '=', False), ('salesperson_id.name', 'not ilike', 'Ruba Khattam')]</field>
+        <field name="domain">[('settlement_hidden', '=', False), ('superseded_by_completed', '=', False), ('state', '!=', 'excluded'), ('auto_key', '!=', 'ruba'), ('is_auto_ruba', '=', False), '|', ('salesperson_id', '=', False), ('salesperson_id.name', 'not ilike', 'Ruba Khattam')]</field>
         <field name="context">{'group_by': ['salesperson_id']}</field>
     </record>
 
@@ -458,7 +467,7 @@
         <field name="view_mode">pivot,tree,form</field>
         <field name="search_view_id"
                ref="view_sales_commission_search"/>
-        <field name="domain">[('superseded_by_completed', '=', False), ('auto_key', '!=', 'ruba'), ('is_auto_ruba', '=', False), '|', ('salesperson_id', '=', False), ('salesperson_id.name', 'not ilike', 'Ruba Khattam')]</field>
+        <field name="domain">[('settlement_hidden', '=', False), ('superseded_by_completed', '=', False), ('auto_key', '!=', 'ruba'), ('is_auto_ruba', '=', False), '|', ('salesperson_id', '=', False), ('salesperson_id.name', 'not ilike', 'Ruba Khattam')]</field>
     </record>
 
     <menuitem id="menu_nil_commission_root"

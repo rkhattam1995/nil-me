@@ -1,6 +1,6 @@
 {
     'name': 'NIL Sales Commission',
-    'version': '17.0.2.1.18',
+    'version': '17.0.2.2.0',
     'category': 'CRM',
     'summary': 'Invoice-based sales commission ledger',
     'description': """
@@ -11,6 +11,7 @@ NIL Sales Commission
 - Archives historical duplicate commission rows even when different invoice records have the same invoice number, company, customer, date and currency, without changing payments.
 - Legacy commission amounts remain unchanged; configured Invoiced policies use original LCP Rate Card for both Cash and CLC.
 - Completed CRM leads appear in the ledger: commission = (training price - PO) x rate.
+- Automatic policies: payable course commissions from collected invoices only (CLC on Rate Card, Cash on invoiced amount), approved or rejected by a manager.
 - Pending commissions have no accounting entry.
 - Marking a commission as Paid creates and posts the accounting journal entry.
 - Ruba commission is disabled and hidden from ledger and analysis.
@@ -36,6 +37,7 @@ NIL Sales Commission
         'views/crm_lead_views.xml',
         'views/training_invoiced_policy_views.xml',
         'data/completed_commission.xml',
+        'data/policy_settlement.xml',
     ],
     'installable': True,
     'application': False,

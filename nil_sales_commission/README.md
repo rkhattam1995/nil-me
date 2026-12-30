@@ -93,3 +93,23 @@ Pure calculation tests:
 Before deploying, install/upgrade the module in a representative Odoo 17
 test database and verify training # / invoice # mapping, downpayments,
 partial refunds, currency conversion and access rights with real documents.
+
+## Automatic policy (collected course invoices)
+
+Enable **Automatic Ledger** on a policy under **CRM > Commissions > Training –
+Invoiced** to make it the only commission rule of that salesperson. All
+rates, margins and minimums are entered there and stored in Odoo only.
+
+- Courses only. Professional Services invoices are ignored; add special
+  programs to the policy exclusions.
+- CLC basis: invoiced share of the LCP Rate Card. Cash basis: untaxed amount
+  invoiced. Both net of credit notes, in USD.
+- Rate: selected by the LCP profit margin, excluding VAT on Cash prices.
+- Every hour, and before each approval or payment, fully collected invoices
+  enter the ledger as Draft. Partial collections, "In payment" invoices and
+  advances without a paid final invoice stay out.
+- The minimum counts every posted course invoice in the policy period.
+- The late deduction applies per full month between due date and collection.
+- Approve or Reject each row. Rejected rows stay rejected. If the figures
+  change after approval, the row returns to Draft. Paid rows never change.
+- Unpaid rows created by the older rules for this salesperson are hidden.
