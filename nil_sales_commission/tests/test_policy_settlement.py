@@ -38,12 +38,12 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
             'middle_rate': MIDDLE_RATE, 'upper_rate': UPPER_RATE,
             'late_deduction_pct': LATE}, **vals))
 
-    def _deal(self, method='cash', price=10000.0, margin=70.0, card=0.0, invoice=True, vat=0.0, other_product=False, extra=()):
+    def _deal(self, method='cash', price=10000.0, margin=70.0, card=0.0, invoice=True, vat=0.0, other_product=False, extra=(), currency=None):
         product = self.env['product.product'].create({
             'name': 'Course', 'type': 'service', 'invoice_policy': 'order', 'taxes_id': False})
         lead = self.env['crm.lead'].create({
             'name': 'Deal', 'partner_id': self.partner_a.id, 'user_id': self.am.id,
-            'currency_id': self.usd.id, 'type': 'opportunity'})
+            'currency_id': (currency or self.usd).id, 'type': 'opportunity'})
         vals = {
             'lead_id': lead.id, 'training_id': product.id, 'payment_method': method,
             'no_of_student': 10, 'location': 'Online', 'price': price,
@@ -74,7 +74,7 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         order = self.env['sale.order'].create({
             'partner_id': self.partner_a.id, 'opportunity_id': lead.id, 'user_id': self.am.id,
             'pricelist_id': self.env['product.pricelist'].create(
-                {'name': 'USD', 'currency_id': self.usd.id}).id,
+                {'name': 'List', 'currency_id': (currency or self.usd).id}).id,
             'order_line': [Command.create({
                 'product_id': product.id, 'product_uom_qty': 1, 'price_unit': billed,
                 'tax_id': False, 'nil_sync_training_id': course.id})]})
@@ -265,9 +265,57 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         self._pay(move)
         self.assertFalse(self._rows(move))
 
-    def test_approve_and_pay(self):
-        company = self.env.company
+    def _payout_policy(self):
+        sar = self.env.ref('base.SAR')
+        sar.active = True
+        self._policy(payout_currency_id=sar.id, payout_rate=3.75)
+        return sar
+
+    def test_payout_in_fixed_currency(self):
+        sar = self._payout_policy()
+        # A misleading Odoo rate must not affect a fixed-rate payout.
+        self.env['res.currency.rate'].create({
+            'currency_id': sar.id, 'name': '2026-01-01', 'rate': 9.0,
+            'company_id': self.env.company.id})
+        usd_move, sar_move = self._deal()[2], self._deal(currency=sar)[2]
+        self.assertEqual((usd_move.currency_id, sar_move.currency_id), (self.usd, sar))
+        self._pay(usd_move)
+        self._pay(sar_move)
+        full = 10000 * UPPER_RATE / 100
+        row = self._rows(usd_move)
+        self.assertEqual(row.payout_currency_id, sar)
+        self.assertAlmostEqual(row.payout_amount, full * 3.75, 2)
+        # Already SAR: paid on its original amount.
+        self.assertAlmostEqual(self._rows(sar_move).payout_amount, full, 1)
+
+    def test_payment_entry_in_payout_currency(self):
+        sar = self._payout_policy()
+        row = self._paid_row()
+        lines = row.move_id.line_ids
+        self.assertEqual(lines.currency_id, sar)
+        self.assertAlmostEqual(max(lines.mapped('amount_currency')), row.payout_amount)
+        self.assertAlmostEqual(max(lines.mapped('debit')), row.commission_amount)
+
+    def test_payment_account_with_its_own_currency(self):
+        sar = self._payout_policy()
+        aed = self.env.ref('base.AED')
+        aed.active = True
+        row = self._paid_row(account_currency=aed)
+        credit = row.move_id.line_ids.filtered('credit')
+        self.assertEqual(credit.currency_id, aed)
+        self.assertAlmostEqual(-credit.amount_currency, row.commission_amount * 3.6725, 2)
+        self.assertEqual((row.move_id.line_ids - credit).currency_id, sar)
+
+    def test_default_payout_stays_in_dirhams(self):
+        self.env.ref('base.AED').active = True
         self._policy()
+        row = self._paid_row()
+        self.assertEqual(row.move_id.line_ids.currency_id, self.env.ref('base.AED'))
+        self.assertAlmostEqual(
+            max(row.move_id.line_ids.mapped('amount_currency')), row.commission_amount * 3.6725, 2)
+
+    def _paid_row(self, account_currency=None):
+        company = self.env.company
         move = self._deal()[2]
         self._pay(move)
         row = self._rows(move)
@@ -276,7 +324,9 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         for code, name, kind in (('82109', 'Incentive - Operation', 'expense'),
                                  ('512022', 'Bank Emirates', 'asset_current')):
             self.env['account.account'].create({
-                'code': code, 'name': name, 'account_type': kind, 'company_id': company.id})
+                'code': code, 'name': name, 'account_type': kind, 'company_id': company.id,
+                'currency_id': account_currency.id if account_currency and code == '512022'
+                else False})
         row.action_approve()
         self.assertEqual(row.state, 'pending')
         row.action_mark_paid()
@@ -284,6 +334,7 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         amount = row.commission_amount
         self.Ledger._nil_refresh_settlement(self.am)
         self.assertEqual((row.state, row.commission_amount), ('paid', amount))
+        return row
 
     def test_unlinked_product_uses_the_only_course(self):
         self._policy()

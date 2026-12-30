@@ -36,6 +36,19 @@ class TrainingCommissionPolicy(models.Model):
         help='Deducted from the commission for every full month between the '
              'invoice due date and the date it was fully collected.')
 
+    payout_currency_id = fields.Many2one(
+        'res.currency', string='Paid In',
+        help='Currency the salesperson is paid in. Empty: AED at 3.6725.')
+    payout_rate = fields.Float(
+        string='Fixed Rate per USD', digits=(12, 6),
+        help='The commission is multiplied by this rate. Invoices already in '
+             'this currency are not converted at any other rate.')
+
+    @api.constrains('payout_currency_id', 'payout_rate')
+    def _check_payout(self):
+        if any(p.payout_currency_id and p.payout_rate <= 0 for p in self):
+            raise ValidationError(_('Enter the fixed rate of the payout currency.'))
+
     @api.constrains('late_deduction_pct')
     def _check_late_deduction(self):
         if any(not 0 <= p.late_deduction_pct <= 100 for p in self):
@@ -71,6 +84,17 @@ class TrainingCommissionPolicy(models.Model):
         return policies
 
     @api.model
+    def _nil_set_payout(self, salesperson_name, currency, rate):
+        normalize = self.env['nil.sales.commission']._nil_normalize_name
+        policies = self.sudo().search([('payout_currency_id', '=', False)]).filtered(
+            lambda p: normalize(p.salesperson_id.name) == normalize(salesperson_name))
+        if policies:
+            if not currency.active:
+                currency.sudo().active = True
+            policies.write({'payout_currency_id': currency.id, 'payout_rate': rate})
+        self.env['nil.sales.commission']._nil_refresh_settlement()
+
+    @api.model
     def _nil_trigger_settlement(self):
         cron = self.env.ref(CRON_XMLID, raise_if_not_found=False)
         if cron:
@@ -99,7 +123,32 @@ class SalesCommission(models.Model):
         string='Collected On', readonly=True, copy=False)
     settlement_late_months = fields.Integer(
         string='Months Late', readonly=True, copy=False)
+    # Copied from the policy, so a later policy change never alters history.
+    payout_policy_currency_id = fields.Many2one(
+        'res.currency', readonly=True, copy=False)
+    payout_policy_rate = fields.Float(digits=(12, 6), readonly=True, copy=False)
+    payout_currency_id = fields.Many2one(
+        'res.currency', string='Paid In', compute='_compute_payout', compute_sudo=True)
+    payout_rate = fields.Float(
+        string='Exchange Rate', digits=(12, 4), compute='_compute_payout', compute_sudo=True)
+    payout_amount = fields.Monetary(
+        string='Amount to Pay', currency_field='payout_currency_id',
+        compute='_compute_payout', compute_sudo=True)
     settlement_note = fields.Char(string='Policy Notes', readonly=True, copy=False)
+
+    def _nil_payout_terms(self):
+        self.ensure_one()
+        if self.payout_policy_currency_id and self.payout_policy_rate:
+            return self.payout_policy_currency_id, self.payout_policy_rate
+        return super()._nil_payout_terms()
+
+    @api.depends('commission_amount', 'payout_policy_currency_id', 'payout_policy_rate')
+    def _compute_payout(self):
+        for rec in self:
+            currency, rate = rec._nil_payout_terms()
+            rec.payout_currency_id = currency
+            rec.payout_rate = rate
+            rec.payout_amount = (rec.commission_amount or 0.0) * rate
 
     # ---------------------------------------------------------------- rules
 
@@ -221,6 +270,8 @@ class SalesCommission(models.Model):
             'commission_rate': rate,
             'auto_key': 'salesperson',
             'settlement_policy_id': policy.id,
+            'payout_policy_currency_id': policy.payout_currency_id.id,
+            'payout_policy_rate': policy.payout_rate,
             'settlement_hidden': False,
             'settlement_ready': bool(
                 line['status'] != 'review' and line['payment_threshold_met'] and rate > 0),
@@ -352,6 +403,7 @@ class AccountMove(models.Model):
                 'settlement_ready': False, 'settlement_note': False,
                 'settlement_margin': 0.0, 'settlement_collected_date': False,
                 'settlement_late_months': 0,
+                'payout_policy_currency_id': False, 'payout_policy_rate': 0.0,
             })
             super(AccountMove, others)._nil_sync_sales_commission()
         if automatic:

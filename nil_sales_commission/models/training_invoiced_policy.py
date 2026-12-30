@@ -196,6 +196,12 @@ class TrainingCommissionPreview(models.TransientModel):
         usd = self.env.ref('base.USD')
         if currency == usd:
             return float(amount or 0.0)
+        policy = self.policy_id
+        if (policy.auto_ledger and policy.payout_rate > 0
+                and currency == policy.payout_currency_id):
+            # Same fixed rate in both directions: an invoice already in the
+            # payout currency is paid on its original amount.
+            return float(amount or 0.0) / policy.payout_rate
         # Odoo can otherwise fall back to a rate of 1 when rates are absent.
         # Do not infer a USD amount with a missing applicable FX rate.
         Rate = self.env['res.currency.rate'].sudo()

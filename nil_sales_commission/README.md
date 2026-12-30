@@ -110,6 +110,8 @@ rates, margins and minimums are entered there and stored in Odoo only.
 - After each payment, every hour, and before each approval or payment, fully collected invoices
   enter the ledger as Draft. Partial collections, "In payment" invoices and
   advances without a paid final invoice stay out.
+- **Paid In** and its fixed rate set the salesperson's payout currency (AED at
+  3.6725 when empty). The payment journal entry uses the same amount.
 - The minimum counts every posted course invoice in the policy period.
 - The late deduction applies per full month between due date and collection.
 - Approve or Reject each row. Rejected rows stay rejected. If the figures
