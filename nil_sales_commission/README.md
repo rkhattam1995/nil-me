@@ -104,8 +104,9 @@ rates, margins and minimums are entered there and stored in Odoo only.
   programs to the policy exclusions.
 - CLC basis: invoiced share of the LCP Rate Card. Cash basis: untaxed amount
   invoiced. Both net of credit notes, in USD.
-- Rate: selected by the LCP profit margin, excluding VAT on Cash prices.
-- Every hour, and before each approval or payment, fully collected invoices
+- Rate: selected by the profit margin shown in the LCP.
+- An invoice without a course link is shared over the courses of its deal.
+- After each payment, every hour, and before each approval or payment, fully collected invoices
   enter the ledger as Draft. Partial collections, "In payment" invoices and
   advances without a paid final invoice stay out.
 - The minimum counts every posted course invoice in the policy period.

@@ -233,9 +233,11 @@ class TrainingCommissionPreview(models.TransientModel):
         currency = course.lcp_currency_id
         revenue = course.price
         margin = course.lcp_profit_margin * 100.0 if revenue > 0 else None
-        lcp_margin = course._nil_commission_net_margin()
-        if course.lcp_unassigned_logistics_count or not course.lcp_cost_learning_partner:
-            lcp_margin = None
+        # Automatic policies use the margin exactly as shown in the LCP.
+        lcp_margin = margin
+        lcp_note = False
+        if course.lcp_unassigned_logistics_count:
+            lcp_note = _('Check the LCP: some flights/hotels are not assigned to a course.')
         # Completed deals: margin is the CRM training price minus the
         # PO (or Sales Order) amount, for the lead as a whole.
         lead = course.lead_id
@@ -293,6 +295,7 @@ class TrainingCommissionPreview(models.TransientModel):
             'method': course.payment_method,
             'margin': margin,
             'lcp_margin': lcp_margin,
+            'lcp_note': lcp_note,
             'info': info,
             'card_usd': self._usd(card, currency, inv.company_id, inv.invoice_date),
             'contract_usd': planned_usd,
@@ -348,28 +351,37 @@ class TrainingCommissionPreview(models.TransientModel):
         return [(key, max(amount, 0.0), course_data[key]) for key, amount in amounts.items()], None
 
     def _whole_deal_allocations(self, inv, orders, candidates, leads):
-        """Lines that cannot be matched one by one, on an invoice that is
-        exactly the total of all courses of its deal: bill every course fully.
+        """Invoice lines without a course link: spread the invoice over all
+        courses of its deal, in proportion to their prices.
         """
         if not self.policy_id.auto_ledger or len(leads) != 1 or not candidates:
             return None
-        amounts = {}
+        prices = {}
         for course in candidates:
             value = self._usd(course._nil_commission_net_price(), course.lcp_currency_id,
                               inv.company_id, inv.invoice_date)
             if not value or value <= 0:
                 return None
-            amounts[course] = value
+            prices[course] = value
+        deal = sum(prices.values())
         invoiced = self._usd(inv.amount_untaxed, inv.currency_id, inv.company_id, inv.invoice_date)
-        if invoiced is None or abs(sum(amounts.values()) - invoiced) > 1.0:
+        # The order total is the contract; it may differ from the course
+        # prices, e.g. when only the company's share is billed.
+        ordered = [self._usd(order.amount_untaxed, order.currency_id, inv.company_id,
+                             inv.invoice_date) for order in orders]
+        if invoiced is None or invoiced < 0 or None in ordered:
             return None
+        contract = sum(ordered) or deal
+        note = (_('Invoice shared over all courses of the deal.') if len(candidates) > 1 else False)
         result = []
-        for course, amount in amounts.items():
+        for course, price in prices.items():
             data = self._course_data(inv, orders, candidates, course)
             if data is None:
                 return None
-            data.update(contract_usd=amount, full_quantity=False)
-            result.append((course.id, amount, data))
+            weight = price / deal
+            data.update(contract_usd=contract * weight, full_quantity=False,
+                        lcp_note=' '.join(filter(None, [note, data['lcp_note']])) or False)
+            result.append((course.id, invoiced * weight, data))
         return result, None
 
     def _refund_factor(self, invoice, duplicate_ids, as_of):
@@ -530,11 +542,11 @@ class TrainingCommissionPreview(models.TransientModel):
                             policy.middle_rate, policy.upper_rate)
                         if rate is None:
                             reason = (
-                                _('Complete the LCP: Learning Partner, or flights/hotels not assigned to a course.')
+                                _('Enter the training price in the LCP.')
                                 if automatic else
                                 _('Training margin is unavailable; basis is identified only.'))
                             continue
-                        info = info or (False if automatic else data['info'])
+                        info = info or (data['lcp_note'] if automatic else data['info'])
                         margins.append((portion, margin))
                         potential += portion * rate / 100.0
             elif reason:
