@@ -12,12 +12,8 @@ of them, nor any employee name, belongs in this file.
 """
 import logging
 
-from dateutil.relativedelta import relativedelta
-
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
-
-from .training_invoiced_engine import late_factor
 
 _logger = logging.getLogger(__name__)
 
@@ -31,11 +27,6 @@ class TrainingCommissionPolicy(models.Model):
         string='Automatic Ledger',
         help='Calculate payable commissions of fully collected course invoices '
              'automatically. Replaces every other commission rule of this salesperson.')
-    late_deduction_pct = fields.Float(
-        string='Late Collection Deduction (% per month)', default=20.0,
-        help='Deducted from the commission for every full month between the '
-             'invoice due date and the date it was fully collected.')
-
     payout_currency_id = fields.Many2one(
         'res.currency', string='Paid In',
         help='Currency the salesperson is paid in. Empty: AED at 3.6725.')
@@ -48,11 +39,6 @@ class TrainingCommissionPolicy(models.Model):
     def _check_payout(self):
         if any(p.payout_currency_id and p.payout_rate <= 0 for p in self):
             raise ValidationError(_('Enter the fixed rate of the payout currency.'))
-
-    @api.constrains('late_deduction_pct')
-    def _check_late_deduction(self):
-        if any(not 0 <= p.late_deduction_pct <= 100 for p in self):
-            raise ValidationError(_('The late deduction must be between 0 and 100.'))
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -74,12 +60,7 @@ class TrainingCommissionPolicy(models.Model):
         normalize = self.env['nil.sales.commission']._nil_normalize_name
         policies = self.sudo().search([('auto_ledger', '=', False)]).filtered(
             lambda p: normalize(p.salesperson_id.name) == normalize(salesperson_name))
-        late = self.default_get(['late_deduction_pct'])['late_deduction_pct']
-        for policy in policies:
-            policy.write({
-                'auto_ledger': True,
-                'late_deduction_pct': policy.late_deduction_pct or late,
-            })
+        policies.write({'auto_ledger': True})
         self.env['nil.sales.commission']._nil_refresh_settlement()
         return policies
 
@@ -121,8 +102,6 @@ class SalesCommission(models.Model):
         string='Policy Margin (%)', readonly=True, copy=False)
     settlement_collected_date = fields.Date(
         string='Collected On', readonly=True, copy=False)
-    settlement_late_months = fields.Integer(
-        string='Months Late', readonly=True, copy=False)
     # Copied from the policy, so a later policy change never alters history.
     payout_policy_currency_id = fields.Many2one(
         'res.currency', readonly=True, copy=False)
@@ -239,20 +218,12 @@ class SalesCommission(models.Model):
             return self.browse()
 
         collected = invoice._nil_collection_date()
-        due = invoice.invoice_date_due or invoice.invoice_date
-        months = 0
-        if collected > due:
-            delta = relativedelta(collected, due)
-            months = delta.years * 12 + delta.months
-        rate = line['commission_rate'] * late_factor(months, policy.late_deduction_pct)
+        rate = line['commission_rate']
 
         notes = [str(line['notes'])] if line['notes'] else []
         if line['status'] == 'review':
             notes.insert(0, _('Needs review:'))
         else:
-            if months and policy.late_deduction_pct and line['commission_rate']:
-                notes.append(_('%(rate)g%% reduced: collected %(months)s month(s) late.',
-                               rate=line['commission_rate'], months=months))
             if not line['commission_rate']:
                 notes.append(_('Margin is below the commission range.'))
             if not line['payment_threshold_met']:
@@ -277,7 +248,6 @@ class SalesCommission(models.Model):
                 line['status'] != 'review' and line['payment_threshold_met'] and rate > 0),
             'settlement_margin': line['margin_pct'],
             'settlement_collected_date': collected,
-            'settlement_late_months': months,
             'settlement_note': ' '.join(notes) or False,
         }
         if not row:
@@ -402,7 +372,6 @@ class AccountMove(models.Model):
                 'settlement_policy_id': False, 'settlement_hidden': False,
                 'settlement_ready': False, 'settlement_note': False,
                 'settlement_margin': 0.0, 'settlement_collected_date': False,
-                'settlement_late_months': 0,
                 'payout_policy_currency_id': False, 'payout_policy_rate': 0.0,
             })
             super(AccountMove, others)._nil_sync_sales_commission()

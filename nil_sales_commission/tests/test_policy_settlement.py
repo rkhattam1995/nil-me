@@ -8,7 +8,6 @@ from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 
 LOWER, UPPER = 40.0, 60.0
 MIDDLE_RATE, UPPER_RATE = 3.0, 6.0
-LATE = 10.0
 
 
 @tagged('post_install', '-at_install')
@@ -35,8 +34,7 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
             'company_ids': [Command.set(self.env.company.ids)],
             'date_from': '2026-06-16', 'date_to': '2026-12-31', 'threshold_usd': 0,
             'lower_margin': LOWER, 'upper_margin': UPPER, 'lower_rate': 0,
-            'middle_rate': MIDDLE_RATE, 'upper_rate': UPPER_RATE,
-            'late_deduction_pct': LATE}, **vals))
+            'middle_rate': MIDDLE_RATE, 'upper_rate': UPPER_RATE}, **vals))
 
     def _deal(self, method='cash', price=10000.0, margin=70.0, card=0.0, invoice=True, vat=0.0, other_product=False, extra=(), currency=None):
         product = self.env['product.product'].create({
@@ -170,15 +168,11 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         self.assertAlmostEqual(row.training_value, 12000)
         self.assertAlmostEqual(row.commission_amount, 12000 * UPPER_RATE / 100)
 
-    def test_late_collection(self):
+    def test_late_collection_is_not_deducted(self):
         self._policy()
-        for paid, months in (('2026-08-30', 0), ('2026-09-29', 1), ('2026-09-30', 2)):
-            move = self._deal()[2]
-            self._pay(move, paid)
-            row = self._rows(move)
-            self.assertEqual(row.settlement_late_months, months)
-            self.assertAlmostEqual(
-                row.commission_amount, 10000 * UPPER_RATE / 100 * (1 - LATE / 100 * months))
+        move = self._deal()[2]
+        self._pay(move, '2026-12-30')
+        self.assertAlmostEqual(self._rows(move).commission_rate, UPPER_RATE)
 
     def test_minimum_counts_uncollected_and_low_margin(self):
         self._policy(threshold_usd=15000)

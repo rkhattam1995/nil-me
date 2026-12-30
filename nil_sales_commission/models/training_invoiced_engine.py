@@ -49,11 +49,6 @@ def net_refund_factor(invoice_amount, refund_amount):
     return max(1.0 - max(refund_amount, 0.0) / invoice_amount, 0.0)
 
 
-def late_factor(months, monthly_pct):
-    """Share of the commission left after a deduction per month of delay."""
-    return max(1.0 - max(months, 0) * max(monthly_pct, 0.0) / 100.0, 0.0)
-
-
 def threshold_eligible(cumulative, period_total, threshold, retroactive=False):
     return (period_total if retroactive else cumulative) + 1e-8 >= threshold
 

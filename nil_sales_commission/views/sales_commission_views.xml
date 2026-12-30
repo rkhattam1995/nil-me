@@ -50,7 +50,6 @@
                 <field name="profit_lcp_review" optional="hide"/>
                 <field name="settlement_margin" optional="show"/>
                 <field name="settlement_collected_date" optional="show"/>
-                <field name="settlement_late_months" optional="show"/>
                 <field name="invoiced_rate"/>
                 <field name="invoiced_amount"/>
                 <field name="payout_currency_id" column_invisible="1"/>
@@ -199,7 +198,6 @@
                             <field name="settlement_policy_id" invisible="not settlement_policy_id"/>
                             <field name="settlement_margin" invisible="not settlement_policy_id"/>
                             <field name="settlement_collected_date" invisible="not settlement_policy_id"/>
-                            <field name="settlement_late_months" invisible="not settlement_policy_id"/>
                             <field name="settlement_note" invisible="not settlement_note"/>
                             <field name="completed_price" invisible="auto_key != 'completed'"/>
                             <field name="completed_cost" invisible="auto_key != 'completed'"/>

@@ -113,7 +113,6 @@ rates, margins and minimums are entered there and stored in Odoo only.
 - **Paid In** and its fixed rate set the salesperson's payout currency (AED at
   3.6725 when empty). The payment journal entry uses the same amount.
 - The minimum counts every posted course invoice in the policy period.
-- The late deduction applies per full month between due date and collection.
 - Approve or Reject each row. Rejected rows stay rejected. If the figures
   change after approval, the row returns to Draft. Paid rows never change.
 - Unpaid rows created by the older rules for this salesperson are hidden.

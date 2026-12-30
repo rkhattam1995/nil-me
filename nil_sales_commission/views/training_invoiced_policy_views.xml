@@ -41,7 +41,6 @@
                             <field name="target_usd"/>
                             <field name="threshold_usd"/>
                             <field name="threshold_mode"/>
-                            <field name="late_deduction_pct" invisible="not auto_ledger"/>
                             <field name="payout_currency_id" invisible="not auto_ledger"/>
                             <field name="payout_rate" invisible="not auto_ledger or not payout_currency_id"/>
                             <field name="ledger_cache_date"/>
