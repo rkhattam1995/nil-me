@@ -38,7 +38,7 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
             'middle_rate': MIDDLE_RATE, 'upper_rate': UPPER_RATE,
             'late_deduction_pct': LATE}, **vals))
 
-    def _deal(self, method='cash', price=10000.0, margin=70.0, card=0.0, invoice=True, vat=0.0):
+    def _deal(self, method='cash', price=10000.0, margin=70.0, card=0.0, invoice=True, vat=0.0, other_product=False, extra=()):
         product = self.env['product.product'].create({
             'name': 'Course', 'type': 'service', 'invoice_policy': 'order', 'taxes_id': False})
         lead = self.env['crm.lead'].create({
@@ -58,16 +58,28 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
             course.write({'lcp_clcs_per_seat': cost / 10.0, 'lcp_vat_rate': vat})
         course.price = price * (1 + vat / 100.0)
         self.assertAlmostEqual(course.lcp_total_costs, cost, 4)
-        self.assertAlmostEqual(course._nil_commission_net_margin(), margin, 4)
+        if not vat:
+            self.assertAlmostEqual(course.lcp_profit_margin * 100, margin, 4)
+        # Legacy documents: invoiced product differs from the CRM training.
+        if other_product:
+            product = self.env['product.product'].create({
+                'name': 'Generic', 'type': 'service', 'invoice_policy': 'order', 'taxes_id': False})
+            course = self.env['training.course']
+        for amount in extra:
+            second = self.env['training.course'].create(dict(vals, lcp_clcs_per_seat=0))
+            second.write({'lcp_clcs_per_seat': amount * (1 - margin / 100.0) / 10.0,
+                          'lcp_vat_rate': 0})
+            second.price = amount
+        billed = price + sum(extra)
         order = self.env['sale.order'].create({
             'partner_id': self.partner_a.id, 'opportunity_id': lead.id, 'user_id': self.am.id,
             'pricelist_id': self.env['product.pricelist'].create(
                 {'name': 'USD', 'currency_id': self.usd.id}).id,
             'order_line': [Command.create({
-                'product_id': product.id, 'product_uom_qty': 1, 'price_unit': price,
+                'product_id': product.id, 'product_uom_qty': 1, 'price_unit': billed,
                 'tax_id': False, 'nil_sync_training_id': course.id})]})
         order.with_context(nil_skip=True).action_confirm()
-        self.assertAlmostEqual(order.amount_untaxed, price)
+        self.assertAlmostEqual(order.amount_untaxed, billed)
         move = self._invoice(order) if invoice else None
         return lead, order, move
 
@@ -119,14 +131,36 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
                 with self.assertRaises(UserError):
                     row.action_approve()
 
-    def test_cash_margin_and_basis_exclude_vat(self):
+    def test_cash_basis_excludes_vat(self):
         self._policy()
-        # The LCP shows a margin above LOWER only because its price has VAT.
-        lead, _order, move = self._deal(margin=LOWER - 5, vat=20)
-        self.assertGreater(lead.training_course_ids.lcp_profit_margin * 100, LOWER)
+        move = self._deal(margin=70, vat=20)[2]
+        self._pay(move)
+        self.assertEqual(self._rows(move).training_value, 10000)
+
+    def test_profit_details_are_always_visible(self):
+        self._policy()
+        move = self._deal(other_product=True, extra=(5000,))[2]
         self._pay(move)
         row = self._rows(move)
-        self.assertEqual((row.training_value, row.commission_rate), (10000, 0))
+        self.assertFalse(row.profit_lcp_review)
+        self.assertAlmostEqual(row.profit_training_value, 15000)
+        self.assertAlmostEqual(row.profit_margin_pct, 0.7)
+        self.assertTrue(row.profit_total_costs and row.profit_nilme_share)
+
+    def test_existing_policy_becomes_automatic(self):
+        policy = self._policy(auto_ledger=False)
+        move = self._deal()[2]
+        self._pay(move)
+        policy._nil_activate_automatic_ledger(self.am.name)
+        self.assertTrue(policy.auto_ledger)
+        self.assertTrue(self._rows(move).settlement_ready)
+
+    def test_course_without_learning_partner(self):
+        self._policy()
+        lead, _order, move = self._deal()
+        lead.training_course_ids.write({'lcp_cost_learning_partner': False, 'price': 10000})
+        self._pay(move)
+        self.assertTrue(self._rows(move).settlement_ready)
 
     def test_clc_uses_rate_card(self):
         self._policy()
@@ -250,3 +284,27 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         amount = row.commission_amount
         self.Ledger._nil_refresh_settlement(self.am)
         self.assertEqual((row.state, row.commission_amount), ('paid', amount))
+
+    def test_unlinked_product_uses_the_only_course(self):
+        self._policy()
+        for method, card, basis in (('cash', 0, 10000), ('clc', 12000, 12000)):
+            move = self._deal(method, card=card, other_product=True)[2]
+            self._pay(move)
+            row = self._rows(move)
+            self.assertAlmostEqual(row.training_value, basis)
+            self.assertAlmostEqual(row.commission_rate, UPPER_RATE)
+
+    def test_unlinked_product_with_several_courses(self):
+        self._policy()
+        whole = self._deal(other_product=True, extra=(5000,))[2]
+        self._pay(whole)
+        row = self._rows(whole)
+        self.assertAlmostEqual(row.training_value, 15000)
+        self.assertAlmostEqual(row.commission_amount, 15000 * UPPER_RATE / 100)
+        # Another total: still shared over the deal, never left for review.
+        lead, _order, move = self._deal(other_product=True, extra=(5000,))
+        lead.training_course_ids[0].price += 100
+        self._pay(move)
+        row = self._rows(move)
+        self.assertTrue(row.settlement_ready)
+        self.assertAlmostEqual(row.training_value, 15000)

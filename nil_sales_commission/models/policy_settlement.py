@@ -32,7 +32,7 @@ class TrainingCommissionPolicy(models.Model):
         help='Calculate payable commissions of fully collected course invoices '
              'automatically. Replaces every other commission rule of this salesperson.')
     late_deduction_pct = fields.Float(
-        string='Late Collection Deduction (% per month)',
+        string='Late Collection Deduction (% per month)', default=20.0,
         help='Deducted from the commission for every full month between the '
              'invoice due date and the date it was fully collected.')
 
@@ -54,6 +54,21 @@ class TrainingCommissionPolicy(models.Model):
                 'ledger_cache_json', 'ledger_cache_date'}:
             self._nil_trigger_settlement()
         return result
+
+    @api.model
+    def _nil_activate_automatic_ledger(self, salesperson_name):
+        """Switch the saved policies of one salesperson to automatic."""
+        normalize = self.env['nil.sales.commission']._nil_normalize_name
+        policies = self.sudo().search([('auto_ledger', '=', False)]).filtered(
+            lambda p: normalize(p.salesperson_id.name) == normalize(salesperson_name))
+        late = self.default_get(['late_deduction_pct'])['late_deduction_pct']
+        for policy in policies:
+            policy.write({
+                'auto_ledger': True,
+                'late_deduction_pct': policy.late_deduction_pct or late,
+            })
+        self.env['nil.sales.commission']._nil_refresh_settlement()
+        return policies
 
     @api.model
     def _nil_trigger_settlement(self):
@@ -295,19 +310,26 @@ class SalesCommission(models.Model):
 class TrainingCourse(models.Model):
     _inherit = 'training.course'
 
-    def _nil_commission_net_margin(self):
-        """LCP profit margin in percent, without VAT.
-
-        The Cash training price includes VAT (the Sales Order removes it), so
-        the margin shown in the LCP would otherwise count the tax as profit.
-        """
+    def _nil_commission_net_price(self):
         self.ensure_one()
-        revenue = self.price or 0.0
+        price = self.price or 0.0
         if self.payment_method == 'cash':
-            revenue /= 1.0 + (self.lcp_vat_rate or 0.0) / 100.0
-        if revenue <= 0:
-            return None
-        return (revenue - (self.lcp_total_costs or 0.0)) / revenue * 100.0
+            price /= 1.0 + (self.lcp_vat_rate or 0.0) / 100.0
+        return price
+
+
+class AccountPartialReconcile(models.Model):
+    _inherit = 'account.partial.reconcile'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        """A collected invoice updates the ledger right away."""
+        partials = super().create(vals_list)
+        moves = (partials.debit_move_id | partials.credit_move_id).move_id
+        users = self.env['nil.sales.commission']._nil_settlement_policies().salesperson_id
+        if any(m.move_type == 'out_invoice' and m.sudo().invoice_user_id in users for m in moves):
+            self.env['nil.training.commission.policy']._nil_trigger_settlement()
+        return partials
 
 
 class AccountMove(models.Model):

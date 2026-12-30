@@ -122,8 +122,38 @@ class AccountMove(models.Model):
         root = snapshots._nil_commission_crm_root()
         return root if root and root == candidates else empty
 
+    def _nil_commission_only_course(self, line, candidates):
+        """The deal has a single CRM course, so its invoice is for that course.
+
+        Covers invoices whose product differs from the CRM training. Not used
+        with Professional Services, several deals, or a line that explicitly
+        points to a training of another deal.
+        """
+        self.ensure_one()
+        empty = candidates.browse()
+        orders, _courses, leads = self._nil_commission_lcp_candidates()
+        if (len(candidates) != 1 or len(leads) != 1 or self.sudo().pro_service_ids
+                or orders.mapped('pro_service_ids')):
+            return empty
+        linked = line.sudo().nil_sync_training_id
+        if 'sale_line_ids' in line._fields:
+            linked |= line.sudo().sale_line_ids.nil_sync_training_id
+        for course in linked:
+            root = course._nil_commission_crm_root()
+            if root and root != candidates:
+                return empty
+        return candidates
+
     def _nil_commission_lcp_line(self, line, candidates):
         """Resolve exactly one course for a commercial invoice line."""
+        self.ensure_one()
+        sale_lines = line.sudo().sale_line_ids
+        if any(sale_lines.mapped('is_downpayment')):
+            return candidates.browse()
+        return (self._nil_commission_lcp_line_strict(line, candidates)
+                or self._nil_commission_only_course(line, candidates))
+
+    def _nil_commission_lcp_line_strict(self, line, candidates):
         self.ensure_one()
         empty = candidates.browse()
         sale_lines = line.sudo().sale_line_ids
@@ -218,7 +248,7 @@ class SalesCommission(models.Model):
             (lead.company_id or self.env.company).currency_id)
         return (cost, False) if cost is not None else (None, source)
 
-    @api.depends('invoice_id', 'invoice_id.invoice_line_ids', 'lead_id',
+    @api.depends('settlement_policy_id', 'invoice_id', 'invoice_id.invoice_line_ids', 'lead_id',
                  'lead_id.training_course_ids', 'lead_id.training_course_ids.price',
                  'lead_id.training_course_ids.lcp_total_costs',
                  'lead_id.training_course_ids.lcp_nilme_profit',
@@ -242,14 +272,19 @@ class SalesCommission(models.Model):
         }
         for rec in self:
             lead = rec.lead_id.sudo()
+            # Automatic policies always show the original LCP they calculate on.
             completed = bool(
-                lead and is_completed_stage(lead.stage_id.name))
+                lead and is_completed_stage(lead.stage_id.name)
+                and not rec.settlement_policy_id)
             if completed:
                 # Completed profitability is lead-based, not invoice-based.
                 courses = lead.training_course_ids.sudo()
                 reason = False if courses else _('No CRM training price on Completed lead.')
             elif rec.invoice_id:
                 courses, reason = rec.invoice_id._nil_commission_lcp_courses()
+                if reason and lead.training_course_ids:
+                    # Never hide the profit details: show the whole deal.
+                    courses, reason = lead.training_course_ids, False
             else:
                 courses = lead.training_course_ids
                 reason = False if courses else _('No original CRM training LCP.')

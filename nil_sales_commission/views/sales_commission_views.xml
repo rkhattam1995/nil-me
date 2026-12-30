@@ -231,10 +231,10 @@
                         <field name="profit_lcp_course_ids" widget="many2many_tags" readonly="1"/>
                         <field name="profit_lcp_currency_id"/>
                         <field name="profit_lcp_review" invisible="not profit_lcp_review"/>
-                        <field name="profit_training_value" invisible="profit_lcp_review"/>
+                        <field name="profit_training_value"/>
                     </group>
                     <div class="d-flex flex-wrap gap-2 w-100 mt-2 mb-3"
-                         invisible="(not lead_id and not invoice_id) or profit_lcp_review"
+                         invisible="not lead_id and not invoice_id"
                          style="width: 100%;">
 
                         <div class="border rounded p-2 bg-light"
