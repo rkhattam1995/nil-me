@@ -1308,6 +1308,24 @@ class SalesCommission(models.Model):
             'nil_sales_commission.action_sales_commission'
         )
 
+    def _nil_payout_terms(self):
+        """Currency paid to the salesperson, and its fixed rate per USD."""
+        self.ensure_one()
+        return self.env.ref('base.AED', raise_if_not_found=False), 3.6725
+
+    def _nil_payout_in(self, currency, pay_currency, pay_amount, date):
+        """The payout expressed in another currency of the journal entry."""
+        self.ensure_one()
+        if currency == pay_currency:
+            return pay_amount
+        fixed = {
+            self.env.ref('base.USD'): 1.0,
+            self.env.ref('base.AED'): 3.6725,
+        }
+        if currency in fixed:
+            return currency.round((self.commission_amount or 0.0) * fixed[currency])
+        return pay_currency._convert(pay_amount, currency, self.company_id, date)
+
     def action_mark_paid(self):
         for rec in self:
             if rec.state != 'pending':
@@ -1347,36 +1365,21 @@ class SalesCommission(models.Model):
             company = rec.company_id
             company_currency = company.currency_id
 
-            aed_currency = self.env.ref(
-                'base.AED',
-                raise_if_not_found=False,
-            )
-
-            if not aed_currency:
+            # Commission x fixed rate = amount paid to the salesperson:
+            # AED at 3.6725 by default, or the currency set on the policy.
+            pay_currency, pay_rate = rec._nil_payout_terms()
+            if not pay_currency:
                 raise UserError(_(
                     'AED currency was not found in Odoo.'
                 ))
-
-            # Fixed business rate requested:
-            # USD commission x 3.6725 = AED commission.
-            aed_amount = (
-                (rec.commission_amount or 0.0)
-                * 3.6725
+            pay_amount = pay_currency.round(
+                (rec.commission_amount or 0.0) * pay_rate
             )
 
             # Debit/Credit are always stored in company currency in Odoo.
-            # If company currency is AED, use the AED amount directly.
-            # Otherwise keep AED as the transaction currency and let Odoo
-            # carry the equivalent company-currency balance.
-            if company_currency == aed_currency:
-                company_amount = aed_amount
-            else:
-                company_amount = aed_currency._convert(
-                    aed_amount,
-                    company_currency,
-                    company,
-                    payment_date,
-                )
+            company_amount = rec._nil_payout_in(
+                company_currency, pay_currency, pay_amount, payment_date
+            )
 
             source_name = (
                 rec.invoice_id.name
@@ -1416,20 +1419,19 @@ class SalesCommission(models.Model):
                 'credit': company_amount,
             }
 
-            if aed_currency != company_currency:
-                debit_line.update({
-                    'currency_id':
-                        aed_currency.id,
-                    'amount_currency':
-                        aed_amount,
-                })
-
-                credit_line.update({
-                    'currency_id':
-                        aed_currency.id,
-                    'amount_currency':
-                        -aed_amount,
-                })
+            for line, sign in ((debit_line, 1), (credit_line, -1)):
+                line_currency = pay_currency
+                account_currency = self.env['account.account'].browse(
+                    line['account_id']).currency_id
+                if account_currency and account_currency != company_currency:
+                    # Odoo only accepts the account's own currency here.
+                    line_currency = account_currency
+                if line_currency != company_currency:
+                    line.update({
+                        'currency_id': line_currency.id,
+                        'amount_currency': sign * rec._nil_payout_in(
+                            line_currency, pay_currency, pay_amount, payment_date),
+                    })
 
             move = self.env[
                 'account.move'

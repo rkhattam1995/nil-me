@@ -52,7 +52,9 @@
                 <field name="settlement_collected_date" optional="show"/>
                 <field name="settlement_late_months" optional="show"/>
                 <field name="invoiced_rate"/>
-                <field name="invoiced_amount" sum="Total"/>
+                <field name="invoiced_amount"/>
+                <field name="payout_currency_id" column_invisible="1"/>
+                <field name="payout_amount" optional="show"/>
                 <field name="settlement_note" optional="show"/>
                 <field name="invoiced_status" column_invisible="1"/>
                 <field name="invoiced_threshold_status" column_invisible="1"/>
@@ -208,8 +210,9 @@
                             <field name="completed_cost_source" invisible="auto_key != 'completed'"/>
                             <field name="completed_note" invisible="not completed_note"/>
                             <field name="commission_amount" invisible="invoiced_policy_id" readonly="1"/>
-                            <field name="commission_amount_aed" invisible="invoiced_policy_id"
-                                   string="Commission Amount AED (3.6725)" readonly="1"/>
+                            <field name="payout_currency_id" invisible="invoiced_policy_id"/>
+                            <field name="payout_rate" invisible="invoiced_policy_id"/>
+                            <field name="payout_amount" invisible="invoiced_policy_id"/>
                             <field name="invoiced_currency_id" invisible="not invoiced_policy_id"/>
                             <field name="invoiced_refreshed_at" invisible="not invoiced_policy_id"/>
                             <field name="invoiced_has_result" invisible="1"/>
