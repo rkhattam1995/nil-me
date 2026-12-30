@@ -301,10 +301,11 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         row = self._rows(whole)
         self.assertAlmostEqual(row.training_value, 15000)
         self.assertAlmostEqual(row.commission_amount, 15000 * UPPER_RATE / 100)
-        # Another total: still shared over the deal, never left for review.
+        # Another total: which course was billed is unknown, never estimated.
         lead, _order, move = self._deal(other_product=True, extra=(5000,))
         lead.training_course_ids[0].price += 100
         self._pay(move)
         row = self._rows(move)
-        self.assertTrue(row.settlement_ready)
-        self.assertAlmostEqual(row.training_value, 15000)
+        self.assertFalse(row.settlement_ready)
+        self.assertEqual(row.commission_amount, 0)
+        self.assertTrue(row.profit_training_value)

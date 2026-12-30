@@ -351,8 +351,9 @@ class TrainingCommissionPreview(models.TransientModel):
         return [(key, max(amount, 0.0), course_data[key]) for key, amount in amounts.items()], None
 
     def _whole_deal_allocations(self, inv, orders, candidates, leads):
-        """Invoice lines without a course link: spread the invoice over all
-        courses of its deal, in proportion to their prices.
+        """The invoice is exactly the total of all courses of its deal, so
+        every course is billed at its own price. Any other amount is never
+        split or estimated: it needs a real link to the course.
         """
         if not self.policy_id.auto_ledger or len(leads) != 1 or not candidates:
             return None
@@ -363,25 +364,16 @@ class TrainingCommissionPreview(models.TransientModel):
             if not value or value <= 0:
                 return None
             prices[course] = value
-        deal = sum(prices.values())
         invoiced = self._usd(inv.amount_untaxed, inv.currency_id, inv.company_id, inv.invoice_date)
-        # The order total is the contract; it may differ from the course
-        # prices, e.g. when only the company's share is billed.
-        ordered = [self._usd(order.amount_untaxed, order.currency_id, inv.company_id,
-                             inv.invoice_date) for order in orders]
-        if invoiced is None or invoiced < 0 or None in ordered:
+        if invoiced is None or abs(sum(prices.values()) - invoiced) > 1.0:
             return None
-        contract = sum(ordered) or deal
-        note = (_('Invoice shared over all courses of the deal.') if len(candidates) > 1 else False)
         result = []
         for course, price in prices.items():
             data = self._course_data(inv, orders, candidates, course)
             if data is None:
                 return None
-            weight = price / deal
-            data.update(contract_usd=contract * weight, full_quantity=False,
-                        lcp_note=' '.join(filter(None, [note, data['lcp_note']])) or False)
-            result.append((course.id, invoiced * weight, data))
+            data.update(contract_usd=price, full_quantity=False)
+            result.append((course.id, price, data))
         return result, None
 
     def _refund_factor(self, invoice, duplicate_ids, as_of):
