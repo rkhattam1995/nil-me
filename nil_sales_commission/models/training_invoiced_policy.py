@@ -233,6 +233,9 @@ class TrainingCommissionPreview(models.TransientModel):
         currency = course.lcp_currency_id
         revenue = course.price
         margin = course.lcp_profit_margin * 100.0 if revenue > 0 else None
+        lcp_margin = course._nil_commission_net_margin()
+        if course.lcp_unassigned_logistics_count or not course.lcp_cost_learning_partner:
+            lcp_margin = None
         # Completed deals: margin is the CRM training price minus the
         # PO (or Sales Order) amount, for the lead as a whole.
         lead = course.lead_id
@@ -288,6 +291,7 @@ class TrainingCommissionPreview(models.TransientModel):
         return {
             'method': course.payment_method,
             'margin': margin,
+            'lcp_margin': lcp_margin,
             'info': info,
             'card_usd': self._usd(card, currency, inv.company_id, inv.invoice_date),
             'contract_usd': planned_usd,
@@ -368,15 +372,16 @@ class TrainingCommissionPreview(models.TransientModel):
             return None
         return net_refund_factor(invoiced, credited)
 
-    def _calculate_invoiced_values(self):
+    def _calculate_invoiced_values(self, check_access=True):
         self.ensure_one()
-        if not self.env.user.has_group('nil_sales_commission.group_nil_commission_manager'):
+        if check_access and not self.env.user.has_group('nil_sales_commission.group_nil_commission_manager'):
             raise AccessError(_('Commission Manager access is required.'))
         policy = self.policy_id
         policy._check_policy()
-        if policy.company_ids - self.env.user.company_ids:
+        if check_access and policy.company_ids - self.env.user.company_ids:
             raise AccessError(_('You must have access to all companies selected in the policy.'))
         usd = self.env.ref('base.USD')
+        automatic = policy.auto_ledger
         Move = self.env['account.move'].sudo().with_context(allowed_company_ids=policy.company_ids.ids)
         internal_partners = policy.company_ids.sudo().mapped('partner_id.commercial_partner_id').ids
         invoices = Move.search([
@@ -415,7 +420,8 @@ class TrainingCommissionPreview(models.TransientModel):
             ('name', '=ilike', 'Completed%')])
         for group in groups.values():
             selected = group.filtered(lambda move: (
-                move._nil_get_deal_salesperson() == policy.salesperson_id
+                (move.invoice_user_id if automatic else move._nil_get_deal_salesperson())
+                == policy.salesperson_id
                 and not move.exclude_from_commission
                 and move.id not in policy.excluded_invoice_ids.ids
             ))
@@ -427,7 +433,9 @@ class TrainingCommissionPreview(models.TransientModel):
             )
             # Include both Invoiced and Completed CRM leads in commission rows.
             # Moving a lead to Completed must not remove earlier invoicing.
-            stage_eligible = bool(leads and all(lead.stage_id in stages for lead in leads))
+            # Automatic policies depend on collection, not on the CRM stage.
+            stage_eligible = bool(leads and (
+                automatic or all(lead.stage_id in stages for lead in leads)))
             period_scope = bool(selected and not excluded_project
                                 and invoice.invoice_date >= policy.date_from)
             in_period = period_scope and (stage_eligible or not leads)
@@ -463,7 +471,10 @@ class TrainingCommissionPreview(models.TransientModel):
             if not reason and allocations:
                 for key, amount, data in allocations:
                     net_amount = amount * factor
-                    if data['method'] in ('cash', 'clc'):
+                    if automatic and data['method'] == 'cash':
+                        # Cash: what was invoiced, before tax and net of credits.
+                        portion = net_amount
+                    elif data['method'] in ('cash', 'clc'):
                         if key in blocked_card:
                             reason = _('An earlier invoice sharing this Rate Card requires review.')
                             break
@@ -487,14 +498,18 @@ class TrainingCommissionPreview(models.TransientModel):
                         basis += portion
                         if portion <= 0.0:
                             continue
-                        rate = commission_rate(data['margin'], policy.lower_margin,
+                        margin = data['lcp_margin'] if automatic else data['margin']
+                        rate = commission_rate(margin, policy.lower_margin,
                             policy.upper_margin, policy.lower_rate,
                             policy.middle_rate, policy.upper_rate)
                         if rate is None:
-                            reason = _('Training margin is unavailable; basis is identified only.')
+                            reason = (
+                                _('Complete the LCP: Learning Partner, or flights/hotels not assigned to a course.')
+                                if automatic else
+                                _('Training margin is unavailable; basis is identified only.'))
                             continue
-                        info = info or data['info']
-                        margins.append((portion, data['margin']))
+                        info = info or (False if automatic else data['info'])
+                        margins.append((portion, margin))
                         potential += portion * rate / 100.0
             elif reason:
                 blocked_card.update(candidate_cards)

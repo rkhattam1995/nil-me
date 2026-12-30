@@ -747,6 +747,10 @@ class SalesCommission(models.Model):
                 )
                 vals['is_auto_ruba'] = True
 
+            elif vals.get('settlement_policy_id'):
+                # Rate already calculated by the salesperson's policy.
+                vals['is_auto_ruba'] = False
+
             elif auto_key == 'salesperson':
                 salesperson = (
                     self.env['res.users'].browse(
@@ -904,6 +908,10 @@ class SalesCommission(models.Model):
                 )
                 rec_vals['is_auto_ruba'] = True
 
+            elif rec._nil_uses_settlement_policy(resulting_salesperson):
+                # Never force a fixed rate over the policy calculation.
+                rec_vals['is_auto_ruba'] = False
+
             elif resulting_auto_key == 'salesperson':
                 fixed_rate = (
                     rec._nil_get_fixed_salesperson_rate(
@@ -1060,6 +1068,8 @@ class SalesCommission(models.Model):
     )
     def _onchange_commission_fields(self):
         for rec in self:
+            if rec.settlement_policy_id:
+                continue  # Calculated by the policy, never in the form.
             if rec.invoice_id:
                 invoice = rec.invoice_id
                 lead = (

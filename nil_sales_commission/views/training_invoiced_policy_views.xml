@@ -22,23 +22,26 @@
         <field name="arch" type="xml">
             <form string="Training Invoiced Policy">
                 <header>
-                    <button name="action_open_preview" type="object" string="Calculate Invoiced" class="oe_highlight"/>
+                    <button name="action_open_preview" type="object" string="Calculate Invoiced" class="oe_highlight" invisible="auto_ledger"/>
+                    <button name="action_refresh_ledger" type="object" string="Update Ledger Now" class="oe_highlight" invisible="not auto_ledger"/>
                 </header>
                 <sheet>
                     <group>
                         <group string="Scope">
                             <field name="name"/>
                             <field name="salesperson_id"/>
+                            <field name="auto_ledger"/>
                             <field name="company_ids" widget="many2many_tags"/>
                             <field name="date_from"/>
                             <field name="date_to"/>
-                            <field name="invoiced_stage_ids" widget="many2many_tags"/>
+                            <field name="invoiced_stage_ids" widget="many2many_tags" invisible="auto_ledger"/>
                             <field name="currency_id"/>
                         </group>
                         <group string="Accumulated Invoiced">
                             <field name="target_usd"/>
                             <field name="threshold_usd"/>
                             <field name="threshold_mode"/>
+                            <field name="late_deduction_pct" invisible="not auto_ledger"/>
                             <field name="ledger_cache_date"/>
                         </group>
                     </group>
@@ -58,7 +61,10 @@
                             <field name="upper_rate"/>
                         </group>
                     </group>
-                    <div class="alert alert-info" role="alert">
+                    <div class="alert alert-info" role="alert" invisible="not auto_ledger">
+                        Courses only. The ledger updates every hour with fully collected invoices, as Draft, for you to approve or reject. CLC uses the invoiced LCP Rate Card; Cash uses the invoiced amount before tax. Uncollected invoices count towards the minimum but earn nothing until paid. This policy replaces every other commission rule of the salesperson.
+                    </div>
+                    <div class="alert alert-info" role="alert" invisible="auto_ledger">
                         Invoiced estimate only. Commission is calculated as the invoiced LCP Rate Card × the margin-band commission rate, for both Cash and CLC. Click Calculate Invoiced after source data changes. The Commission Ledger displays the last successful calculation, not an automatic recalculation. No payment or journal entry is created.
                     </div>
                 </sheet>
