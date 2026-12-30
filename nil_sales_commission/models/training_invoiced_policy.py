@@ -271,6 +271,7 @@ class TrainingCommissionPreview(models.TransientModel):
                         lambda invoice_line: invoice_line.sale_line_ids == line)
                     if len(billed) == 1:
                         matched = inv._nil_commission_single_snapshot_course(billed, candidates)
+                matched = matched or inv._nil_commission_only_course(line, candidates)
                 if matched == course:
                     terms |= line
                     val = self._usd(line.price_subtotal, order.currency_id, inv.company_id, inv.invoice_date)
@@ -310,7 +311,7 @@ class TrainingCommissionPreview(models.TransientModel):
                     if candidates else (None, None))
         courses, reason = inv._nil_commission_lcp_courses()
         if reason:
-            return None, reason
+            return self._whole_deal_allocations(inv, orders, candidates, leads) or (None, reason)
         course_data = {}
         for course in courses:
             data = self._course_data(inv, orders, candidates, course)
@@ -345,6 +346,31 @@ class TrainingCommissionPreview(models.TransientModel):
         if any(amount < -0.01 for amount in amounts.values()):
             return None, _('Negative portion requires review (down payment or adjustment).')
         return [(key, max(amount, 0.0), course_data[key]) for key, amount in amounts.items()], None
+
+    def _whole_deal_allocations(self, inv, orders, candidates, leads):
+        """Lines that cannot be matched one by one, on an invoice that is
+        exactly the total of all courses of its deal: bill every course fully.
+        """
+        if not self.policy_id.auto_ledger or len(leads) != 1 or not candidates:
+            return None
+        amounts = {}
+        for course in candidates:
+            value = self._usd(course._nil_commission_net_price(), course.lcp_currency_id,
+                              inv.company_id, inv.invoice_date)
+            if not value or value <= 0:
+                return None
+            amounts[course] = value
+        invoiced = self._usd(inv.amount_untaxed, inv.currency_id, inv.company_id, inv.invoice_date)
+        if invoiced is None or abs(sum(amounts.values()) - invoiced) > 1.0:
+            return None
+        result = []
+        for course, amount in amounts.items():
+            data = self._course_data(inv, orders, candidates, course)
+            if data is None:
+                return None
+            data.update(contract_usd=amount, full_quantity=False)
+            result.append((course.id, amount, data))
+        return result, None
 
     def _refund_factor(self, invoice, duplicate_ids, as_of):
         Move = self.env['account.move'].sudo().with_context(

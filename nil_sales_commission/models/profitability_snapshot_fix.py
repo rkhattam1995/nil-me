@@ -122,8 +122,38 @@ class AccountMove(models.Model):
         root = snapshots._nil_commission_crm_root()
         return root if root and root == candidates else empty
 
+    def _nil_commission_only_course(self, line, candidates):
+        """The deal has a single CRM course, so its invoice is for that course.
+
+        Covers invoices whose product differs from the CRM training. Not used
+        with Professional Services, several deals, or a line that explicitly
+        points to a training of another deal.
+        """
+        self.ensure_one()
+        empty = candidates.browse()
+        orders, _courses, leads = self._nil_commission_lcp_candidates()
+        if (len(candidates) != 1 or len(leads) != 1 or self.sudo().pro_service_ids
+                or orders.mapped('pro_service_ids')):
+            return empty
+        linked = line.sudo().nil_sync_training_id
+        if 'sale_line_ids' in line._fields:
+            linked |= line.sudo().sale_line_ids.nil_sync_training_id
+        for course in linked:
+            root = course._nil_commission_crm_root()
+            if root and root != candidates:
+                return empty
+        return candidates
+
     def _nil_commission_lcp_line(self, line, candidates):
         """Resolve exactly one course for a commercial invoice line."""
+        self.ensure_one()
+        sale_lines = line.sudo().sale_line_ids
+        if any(sale_lines.mapped('is_downpayment')):
+            return candidates.browse()
+        return (self._nil_commission_lcp_line_strict(line, candidates)
+                or self._nil_commission_only_course(line, candidates))
+
+    def _nil_commission_lcp_line_strict(self, line, candidates):
         self.ensure_one()
         empty = candidates.browse()
         sale_lines = line.sudo().sale_line_ids

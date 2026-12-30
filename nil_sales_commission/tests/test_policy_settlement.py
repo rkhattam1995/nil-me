@@ -38,7 +38,7 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
             'middle_rate': MIDDLE_RATE, 'upper_rate': UPPER_RATE,
             'late_deduction_pct': LATE}, **vals))
 
-    def _deal(self, method='cash', price=10000.0, margin=70.0, card=0.0, invoice=True, vat=0.0):
+    def _deal(self, method='cash', price=10000.0, margin=70.0, card=0.0, invoice=True, vat=0.0, other_product=False, extra=()):
         product = self.env['product.product'].create({
             'name': 'Course', 'type': 'service', 'invoice_policy': 'order', 'taxes_id': False})
         lead = self.env['crm.lead'].create({
@@ -59,15 +59,26 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         course.price = price * (1 + vat / 100.0)
         self.assertAlmostEqual(course.lcp_total_costs, cost, 4)
         self.assertAlmostEqual(course._nil_commission_net_margin(), margin, 4)
+        # Legacy documents: invoiced product differs from the CRM training.
+        if other_product:
+            product = self.env['product.product'].create({
+                'name': 'Generic', 'type': 'service', 'invoice_policy': 'order', 'taxes_id': False})
+            course = self.env['training.course']
+        for amount in extra:
+            second = self.env['training.course'].create(dict(vals, lcp_clcs_per_seat=0))
+            second.write({'lcp_clcs_per_seat': amount * (1 - margin / 100.0) / 10.0,
+                          'lcp_vat_rate': 0})
+            second.price = amount
+        billed = price + sum(extra)
         order = self.env['sale.order'].create({
             'partner_id': self.partner_a.id, 'opportunity_id': lead.id, 'user_id': self.am.id,
             'pricelist_id': self.env['product.pricelist'].create(
                 {'name': 'USD', 'currency_id': self.usd.id}).id,
             'order_line': [Command.create({
-                'product_id': product.id, 'product_uom_qty': 1, 'price_unit': price,
+                'product_id': product.id, 'product_uom_qty': 1, 'price_unit': billed,
                 'tax_id': False, 'nil_sync_training_id': course.id})]})
         order.with_context(nil_skip=True).action_confirm()
-        self.assertAlmostEqual(order.amount_untaxed, price)
+        self.assertAlmostEqual(order.amount_untaxed, billed)
         move = self._invoice(order) if invoice else None
         return lead, order, move
 
@@ -250,3 +261,27 @@ class TestPolicySettlement(AccountTestInvoicingCommon):
         amount = row.commission_amount
         self.Ledger._nil_refresh_settlement(self.am)
         self.assertEqual((row.state, row.commission_amount), ('paid', amount))
+
+    def test_unlinked_product_uses_the_only_course(self):
+        self._policy()
+        for method, card, basis in (('cash', 0, 10000), ('clc', 12000, 12000)):
+            move = self._deal(method, card=card, other_product=True)[2]
+            self._pay(move)
+            row = self._rows(move)
+            self.assertAlmostEqual(row.training_value, basis)
+            self.assertAlmostEqual(row.commission_rate, UPPER_RATE)
+
+    def test_unlinked_product_with_several_courses(self):
+        self._policy()
+        whole = self._deal(other_product=True, extra=(5000,))[2]
+        self._pay(whole)
+        row = self._rows(whole)
+        self.assertAlmostEqual(row.training_value, 15000)
+        self.assertAlmostEqual(row.commission_amount, 15000 * UPPER_RATE / 100)
+        # Not the deal total: which course was billed is unknown.
+        lead, _order, move = self._deal(other_product=True, extra=(5000,))
+        lead.training_course_ids[0].price += 100
+        self._pay(move)
+        row = self._rows(move)
+        self.assertFalse(row.settlement_ready)
+        self.assertEqual(row.commission_amount, 0)

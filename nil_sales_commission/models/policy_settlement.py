@@ -295,6 +295,13 @@ class SalesCommission(models.Model):
 class TrainingCourse(models.Model):
     _inherit = 'training.course'
 
+    def _nil_commission_net_price(self):
+        self.ensure_one()
+        price = self.price or 0.0
+        if self.payment_method == 'cash':
+            price /= 1.0 + (self.lcp_vat_rate or 0.0) / 100.0
+        return price
+
     def _nil_commission_net_margin(self):
         """LCP profit margin in percent, without VAT.
 
@@ -302,9 +309,7 @@ class TrainingCourse(models.Model):
         the margin shown in the LCP would otherwise count the tax as profit.
         """
         self.ensure_one()
-        revenue = self.price or 0.0
-        if self.payment_method == 'cash':
-            revenue /= 1.0 + (self.lcp_vat_rate or 0.0) / 100.0
+        revenue = self._nil_commission_net_price()
         if revenue <= 0:
             return None
         return (revenue - (self.lcp_total_costs or 0.0)) / revenue * 100.0
